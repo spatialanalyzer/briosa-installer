@@ -47,7 +47,7 @@ clean-Windows, real Artifactory/proxy, or licensed-SA validation.
 
 To validate real server packages from a companion Briosa checkout without starting
 the server or SDK, supply a directory containing their ZIPs, checksums, and adjacent
-provenance files, plus the behavioral contract major approved for that set. A set
+provenance files, plus the compatibility major approved for that set. A set
 that mixes majors names the approved major of each package by artifact name instead:
 
 ```powershell
