@@ -47,7 +47,7 @@ clean-Windows, real Artifactory/proxy, or licensed-SA validation.
 
 To validate real server packages from a companion Briosa checkout without starting
 the server or SDK, supply a directory containing their ZIPs, checksums, and adjacent
-provenance files, plus the behavioral contract major approved for that set. A set
+provenance files, plus the compatibility major approved for that set. A set
 that mixes majors names the approved major of each package by artifact name instead:
 
 ```powershell
@@ -89,11 +89,12 @@ schema would.
 CI and release packaging run the harness against the reviewed real packages in
 [`eng/server-package-candidates.json`](../eng/server-package-candidates.json). Each
 entry names its public Briosa release, approved compatibility major, exact SA target,
-and ZIP and provenance digests. It currently lists Server 0.8.0, 0.9.2, 0.10.0,
-0.10.1, and 0.10.2, each for SA `2024.1.0508.5` and `2026.1.0529.7`, and installs
-them all in one store. Server 0.8.0 works with clients 0.2.0 and 0.3.0, Server
-0.9.2 with client 0.4.0, and Server 0.10.0, 0.10.1, and 0.10.2 with the published
-0.5.0 and 0.5.1 clients and JavaScript client 0.5.2.
+and ZIP and provenance digests. The 0.11.0 entries also record both file sizes in
+bytes. The harness installs Server 0.8.0, 0.9.2, 0.10.0, 0.10.1, 0.10.2, and 0.11.0
+for SA `2024.1.0508.5` and `2026.1.0529.7` side by side in one store. Server 0.8.0
+works with clients 0.2.0 and 0.3.0, and client 0.4.0 works with Server 0.9.x.
+Server 0.10.0, 0.10.1, 0.10.2, and 0.11.0 work with the published 0.5.0 and 0.5.1
+clients and JavaScript/TypeScript client 0.5.2.
 `eng/Test-ServerPackageCandidates.ps1` downloads absent files from each package's
 GitHub release (about 130 MB per package) and verifies the digests. The newest
 release's provenance `sourceRevision` must equal the supplied Briosa checkout, which
@@ -128,7 +129,7 @@ repositories and any other reference to the repository, such as a clone URL, als
 fail. CI runs `eng/Test-BriosaSupportPinChecks.ps1` to keep those rejections
 covered. Script contents are not interpreted, so workflow review still guards
 against deliberately obfuscated fetches. The server-candidate catalog tools use
-`5ca27a8` (Briosa `v0.10.2`), while the release signing tools remain pinned to
+`e0f6497` (Briosa `v0.11.0`), while the release signing tools remain pinned to
 `c72e027` (Briosa `v0.9.2`). Since the previous signing pin `c19f64d`
 (spatialanalyzer/briosa#174), the signing paths only SHA-pin
 `actions/setup-dotnet` v6.0.0, require SDK 10.0.401, and accept schema 3 server

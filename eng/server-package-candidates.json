@@ -81,6 +81,26 @@
       "spatialAnalyzerTarget": "2026.1.0529.7",
       "zipSha256": "25154ad2299705720fe551a5ee0e59ac04a98555399627d71bde2882ca3b0ac7",
       "provenanceSha256": "c6bf90fe42f094909fdb4dbbab42590b87245acb1c64bce6cb3bdb697882c018"
+    },
+    {
+      "release": "v0.11.0",
+      "compatibilityMajor": 3,
+      "artifactName": "briosa-0.11.0-sa-2024.1.0508.5-win-x64",
+      "spatialAnalyzerTarget": "2024.1.0508.5",
+      "zipSizeBytes": 134353079,
+      "zipSha256": "139b3bdbe2cc64b40d51892fadee1667197af539573e0d5d3dea36cba2db89d6",
+      "provenanceSizeBytes": 585,
+      "provenanceSha256": "25f6be2d7198b1e026d9d9d3e78a9eb8a007cad4618f5991db3b0d40e206d56f"
+    },
+    {
+      "release": "v0.11.0",
+      "compatibilityMajor": 3,
+      "artifactName": "briosa-0.11.0-sa-2026.1.0529.7-win-x64",
+      "spatialAnalyzerTarget": "2026.1.0529.7",
+      "zipSizeBytes": 135388046,
+      "zipSha256": "624d195785487d81798ad2016ceaf635351026222eb61fed5713e5af6dbe37fb",
+      "provenanceSizeBytes": 585,
+      "provenanceSha256": "f5e6860d008c94c9627c5b755991abd06add5e897e0d6f902e248d46d359de06"
     }
   ]
 }
