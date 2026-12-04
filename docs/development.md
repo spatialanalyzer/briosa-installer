@@ -74,7 +74,7 @@ change. It rejects zero, negative, fractional, and overflowing coordinates, unkn
 server manifest schemas, another SA target, and provenance that differs from the
 embedded manifest; a rejected package leaves earlier products and registrations intact.
 Language clients select a compatible runtime through Briosa's
-[shared behavioral contract](https://github.com/spatialanalyzer/briosa/blob/main/docs/architecture/client-library-behavioral-contract.md).
+[shared client library behavior](https://github.com/spatialanalyzer/briosa/blob/main/docs/architecture/client-library-behavioral-contract.md).
 Inert installation does not establish SDK readiness or compatibility with an
 application's existing client dependency.
 
