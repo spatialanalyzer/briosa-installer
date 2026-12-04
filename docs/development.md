@@ -89,12 +89,12 @@ schema would.
 CI and release packaging run the harness against the reviewed real packages in
 [`eng/server-package-candidates.json`](../eng/server-package-candidates.json). Each
 entry names its public Briosa release, approved compatibility major, exact SA target,
-and ZIP and provenance digests. The 0.11.0 entries also record both file sizes in
-bytes. The harness installs Server 0.8.0, 0.9.2, 0.10.0, 0.10.1, 0.10.2, and 0.11.0
-for SA `2024.1.0508.5` and `2026.1.0529.7` side by side in one store. Server 0.8.0
-works with clients 0.2.0 and 0.3.0, and client 0.4.0 works with Server 0.9.x.
-Server 0.10.0, 0.10.1, 0.10.2, and 0.11.0 work with the published 0.5.0 and 0.5.1
-clients and JavaScript/TypeScript client 0.5.2.
+and ZIP and provenance digests. The 0.11.0 and 0.12.0 entries also record both file
+sizes in bytes. The harness installs Server 0.8.0, 0.9.2, 0.10.0, 0.10.1, 0.10.2,
+0.11.0, and 0.12.0 for SA `2024.1.0508.5` and `2026.1.0529.7` side by side in one
+store. Server 0.8.0 works with clients 0.2.0 and 0.3.0, and client 0.4.0 works with
+Server 0.9.x. Server 0.10.0, 0.10.1, 0.10.2, 0.11.0, and 0.12.0 work with the
+published 0.5.0 and 0.5.1 clients and JavaScript/TypeScript client 0.5.2.
 `eng/Test-ServerPackageCandidates.ps1` downloads absent files from each package's
 GitHub release (about 130 MB per package) and verifies the digests. The newest
 release's provenance `sourceRevision` must equal the supplied Briosa checkout, which
@@ -129,7 +129,7 @@ repositories and any other reference to the repository, such as a clone URL, als
 fail. CI runs `eng/Test-BriosaSupportPinChecks.ps1` to keep those rejections
 covered. Script contents are not interpreted, so workflow review still guards
 against deliberately obfuscated fetches. The server-candidate catalog tools use
-`e0f6497` (Briosa `v0.11.0`), while the release signing tools remain pinned to
+`4e443be` (Briosa `v0.12.0`), while the release signing tools remain pinned to
 `c72e027` (Briosa `v0.9.2`). Since the previous signing pin `c19f64d`
 (spatialanalyzer/briosa#174), the signing paths only SHA-pin
 `actions/setup-dotnet` v6.0.0, require SDK 10.0.401, and accept schema 3 server
