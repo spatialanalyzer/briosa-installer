@@ -192,3 +192,12 @@ packaged CLI/launcher behavior before handing off binaries. Do not invent a
 supported SA release matrix, production signing identity, enterprise deployment
 validation, or public catalog URL. Tests use disposable keys, credentials, inert
 packages, and an explicitly owned test process; never commit a private key.
+
+## Verification
+
+Follow Briosa's [software verification strategy](https://github.com/spatialanalyzer/briosa/blob/main/docs/architecture/verification-strategy.md)
+without duplicating shared policy here. Ordinary CI stays portable using inert
+packages and disposable keys, and behavioral PRs state the 3-line acceptance
+expectation. Installation-selection, catalog, upgrade, and SDK-setup changes
+receive a fresh-context post-test verification audit; explicit current-task
+permission remains required before controlling SA or changing registry state.
