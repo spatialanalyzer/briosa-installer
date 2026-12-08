@@ -75,7 +75,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: spatialanalyzer/briosa
-          ref: 4e443becb0a5db2d510d198d5b6a902e76a6699a
+          ref: 68c989637d67d1380ccfd9dfb9f2f20db96216d6
           path: .support/briosa-candidates
           persist-credentials: false
           sparse-checkout: |
