@@ -31,7 +31,7 @@ public sealed record CatalogFailure(CatalogError Code)
         CatalogError.PolicyDenied => ManagementException.MessageFor(ManagementError.PolicyDenied),
         CatalogError.NotFound => "The selected catalog was not found.",
         CatalogError.RedirectRejected => "The source redirected the catalog request. Configure the final permitted catalog URL.",
-        CatalogError.UnsupportedEncoding => "The catalog response uses an unsupported content encoding.",
+        CatalogError.UnsupportedEncoding => ManagementException.MessageFor(ManagementError.UnsupportedEncoding),
         CatalogError.TimedOut => "The catalog read timed out. No alternate source was contacted.",
         CatalogError.Cancelled => "The catalog read was cancelled.",
         CatalogError.PackageNotFound => "The selected package is no longer in this catalog snapshot.",
@@ -45,6 +45,30 @@ public abstract record CatalogResult<T>
     public sealed record Success(T Value) : CatalogResult<T>;
     public sealed record Failure(CatalogFailure Error) : CatalogResult<T>;
     public static CatalogResult<T> Fail(CatalogError code) => new Failure(new(code));
+
+    public T RequireForManagement()
+    {
+        if (this is Success success) return success.Value;
+        throw new ManagementException(((Failure)this).Error.Code switch
+        {
+            CatalogError.InvalidSource or CatalogError.InvalidDocument or CatalogError.UnsupportedSchema or
+                CatalogError.InvalidPackage or CatalogError.DuplicatePackage or CatalogError.UnsafeReference or
+                CatalogError.ConflictingReference => ManagementError.InvalidInput,
+            CatalogError.TooLarge => ManagementError.LimitExceeded,
+            CatalogError.AuthenticationRequired => ManagementError.AuthenticationRequired,
+            CatalogError.AccessDenied => ManagementError.AccessDenied,
+            CatalogError.NotFound or CatalogError.PackageNotFound => ManagementError.PackageNotFound,
+            CatalogError.RedirectRejected => ManagementError.RedirectRejected,
+            CatalogError.UnsupportedEncoding => ManagementError.UnsupportedEncoding,
+            CatalogError.TimedOut => ManagementError.TimedOut,
+            CatalogError.Cancelled => ManagementError.Cancelled,
+            CatalogError.VerificationFailed => ManagementError.InvalidSignature,
+            CatalogError.Expired => ManagementError.ExpiredCatalog,
+            CatalogError.PolicyDenied => ManagementError.PolicyDenied,
+            CatalogError.SourceUnavailable => ManagementError.SourceUnavailable,
+            _ => throw new ArgumentOutOfRangeException(nameof(CatalogFailure.Code)),
+        });
+    }
 }
 
 public sealed record ArtifactReference(string Path, long Size, string Sha256);
@@ -81,6 +105,18 @@ public static class ReleaseCatalogCodec
     private const string VersionPattern = @"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-((0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)(\.(0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*))*))?(\+[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?";
 
     internal static bool IsValidVersion(string? version) => Matches(version, VersionPattern, 128);
+
+    // Browsing accepts opaque IDs. Managed servers must also be discoverable
+    // by clients that match the installed directory to the manifest.
+    internal static string ManagedArtifactName(CatalogPackage package)
+    {
+        if (package.Component == CatalogComponent.Installer)
+            return $"briosa-installer-{package.Version}-{package.RuntimeIdentifier}";
+        var name = $"briosa-{package.Version}-sa-{package.SpatialAnalyzerTarget}-{package.RuntimeIdentifier}";
+        if (package.Component != CatalogComponent.Server || package.Id != name)
+            throw new ManagementException(ManagementError.InvalidManifest);
+        return name;
+    }
 
     public static CatalogResult<IReadOnlyList<CatalogPackage>> Parse(byte[] bytes)
     {
@@ -153,7 +189,7 @@ public static class ReleaseCatalogCodec
 
     public static CatalogResult<PackagePreview> Preview(CatalogSnapshot catalog, string id)
     {
-        var package = catalog.Packages.SingleOrDefault(item => item.Id == id);
+        var package = catalog.Packages.SingleOrDefault(item => string.Equals(item.Id, id, StringComparison.OrdinalIgnoreCase));
         if (package is null) return CatalogResult<PackagePreview>.Fail(CatalogError.PackageNotFound);
         if (!IsSafeReference(package.Artifact.Path) || (package.Provenance is not null && !IsSafeReference(package.Provenance.Path)))
             return CatalogResult<PackagePreview>.Fail(CatalogError.UnsafeReference);

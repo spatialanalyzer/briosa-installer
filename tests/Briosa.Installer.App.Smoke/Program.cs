@@ -30,6 +30,7 @@ internal static partial class Program
             ExerciseSettingsRecovery();
             ExercisePublicSourceChoice(directory);
             ExerciseAutomaticCatalogLoading();
+            ExerciseRepairFailures();
             ExerciseAppearance(directory, args);
             ExerciseSdkInstallationOverview();
             ExerciseSdkRegistrationChoices();
@@ -54,6 +55,51 @@ internal static partial class Program
         window.RaiseEvent(new RoutedEventArgs(FrameworkElement.LoadedEvent)); Ready(window);
         PumpUntil(() => Find<Button>(window, "CancelCatalogButton").Visibility != Visibility.Visible);
     }
+    private static void ExerciseRepairFailures()
+    {
+        using var feed = new SignedFeed();
+        var server = feed.AddServer("1.0.0");
+        feed.Publish();
+        var store = new PackageStore(feed.StorePath);
+        store.InstallAsync(feed.Settings, CatalogComponent.Server, server.Id, feed.Hash).GetAwaiter().GetResult();
+        var config = Path.Combine(feed.Root, "settings.json");
+        var settings = new InstallerSettings("https://mirror.example.test/catalog.json");
+        File.WriteAllText(config, SettingsCodec.Serialize(settings));
+        using var handler = new CatalogHandler();
+        using var catalogs = new ReleaseCatalogClient(handler);
+        var window = new MainWindow(new(config), catalogs, store, sdkDiscovery: new FakeSdkDiscovery(), confirmAction: (_, _) => true);
+        Load(window);
+        var rows = Find<ListBox>(window, "CatalogPackages");
+        foreach (var expected in new[] { ManagementError.Cancelled, ManagementError.AccessDenied, ManagementError.UnsupportedEncoding })
+        {
+            rows.SelectedItem = rows.Items.OfType<ServerRow>().Single(p => p.Id == server.Id);
+            handler.HoldNext = true;
+            Click(window, "RepairInstalledButton");
+            PumpUntil(() => handler.Pending is not null);
+            if (expected == ManagementError.Cancelled)
+            {
+                Click(window, "CancelOperationButton");
+                Ready(window);
+                handler.Pending!.SetCanceled();
+            }
+            else
+            {
+                var response = handler.Response();
+                if (expected == ManagementError.AccessDenied) response.StatusCode = HttpStatusCode.Forbidden;
+                else response.Content.Headers.ContentEncoding.Add("gzip");
+                handler.Pending!.SetResult(response);
+                Ready(window);
+            }
+            Require(Find<ListBox>(window, "ActivityList").Items.OfType<ActivityView>().Any(
+                row => row.Entry.Operation == "Package.Repair" && row.Entry.Outcome == expected.ToString()),
+                "Repair did not preserve " + expected + " in Activity.");
+            Require(Find<TextBlock>(window, "OperationStatusText").Text == ManagementException.MessageFor(expected),
+                "Repair lost the guidance for " + expected + ".");
+            store.VerifyAsync(server.Id).GetAwaiter().GetResult();
+        }
+        window.Close();
+    }
+
     private static void ExerciseSettingsRecovery()
     {
         using var feed = new SignedFeed();
@@ -381,6 +427,33 @@ internal static partial class Program
         releases.SelectedItem = releases.Items.OfType<InstallerRelease>().Single(p => p.Package.Id == older.Id);
         Click(window, "UseReleaseButton"); Ready(window);
         Require(store.ResolveActiveInstallerAsync().GetAwaiter().GetResult()!.Contains(older.Id, StringComparison.Ordinal), "Explicit rollback was not selected.");
+        // The publisher moved the same files. Reuse must select the verified
+        // installed version, even though its receipt has the previous paths.
+        feed.Relocate(installer);
+        feed.Publish();
+        Click(window, "CheckUpdatesButton"); PumpUntil(() => Find<Button>(window, "CheckUpdatesButton").IsEnabled);
+        releases.SelectedItem = releases.Items.OfType<InstallerRelease>().Single(p => p.Package.Id == installer.Id);
+        Click(window, "UseReleaseButton"); Ready(window);
+        Require(store.ReadInstallerSelection()?.Id == installer.Id, "A catalog path change prevented reuse of the verified installer.");
+        releases.SelectedItem = releases.Items.OfType<InstallerRelease>().Single(p => p.Package.Id == older.Id);
+        Click(window, "UseReleaseButton"); Ready(window);
+        Require(store.ReadInstallerSelection()?.Id == older.Id, "Rollback after installer reuse failed.");
+        // The same bytes now belong to another approved publisher. The loaded
+        // catalog still represents the original publisher's reviewed release.
+        using var otherPublisher = new SignedFeed();
+        store.Remove(installer.Id);
+        feed.Publish(publisher: otherPublisher);
+        var replaced = store.InstallAsync(feed.Settings with { ServerPublisherKey = otherPublisher.PublicKey },
+            CatalogComponent.Installer, installer.Id, feed.Hash).GetAwaiter().GetResult();
+        var receipt = Path.Combine(replaced.Directory, "receipt.json");
+        var before = File.ReadAllBytes(receipt);
+        feed.Publish();
+        releases.SelectedItem = releases.Items.OfType<InstallerRelease>().Single(p => p.Package.Id == installer.Id);
+        Click(window, "UseReleaseButton"); Ready(window);
+        Require(Find<TextBlock>(window, "UpdateOperationStatusText").Text.Contains("do not match", StringComparison.Ordinal),
+            "Reusing an installer from a different publisher did not report a mismatch.");
+        Require(store.ReadInstallerSelection()?.Id == older.Id && before.SequenceEqual(File.ReadAllBytes(receipt)),
+            "Refused installer reuse changed the selection or receipt.");
         downloaded.SelectedItem = downloaded.Items.OfType<DownloadedInstaller>().Single(p => p.Package.Id == installer.Id);
         Click(window, "RemoveInstallerButton"); Ready(window);
         Require(store.List().Count == 2, "Removing an inactive installer affected server inventory.");
