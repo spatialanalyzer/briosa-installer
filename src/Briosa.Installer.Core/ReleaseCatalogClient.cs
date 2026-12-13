@@ -34,9 +34,7 @@ public sealed class ReleaseCatalogClient : IDisposable
             PublisherProof? proof = null;
             if (source.PublisherKey is not null)
             {
-                var name = source.Catalog.StartsWith("https://", StringComparison.OrdinalIgnoreCase)
-                    ? new Uri(source.Catalog).Segments.Last() : Path.GetFileName(source.Catalog);
-                var signature = await Task.Run(() => transport.MetadataAsync(name + ".signature.json", 16384, deadline.Token), deadline.Token)
+                var signature = await Task.Run(() => transport.SignatureAsync(deadline.Token), deadline.Token)
                     .WaitAsync(deadline.Token).ConfigureAwait(false);
                 proof = PublisherTrust.Verify(source.PublisherKey, hash, signature, DateTimeOffset.UtcNow);
             }
@@ -50,6 +48,7 @@ public sealed class ReleaseCatalogClient : IDisposable
             return CatalogResult<CatalogSnapshot>.Fail(e.Code switch
             {
                 ManagementError.RedirectRejected => CatalogError.RedirectRejected,
+                ManagementError.UnsupportedEncoding => CatalogError.UnsupportedEncoding,
                 ManagementError.AuthenticationRequired => CatalogError.AuthenticationRequired,
                 ManagementError.AccessDenied => CatalogError.AccessDenied,
                 ManagementError.PolicyDenied => CatalogError.PolicyDenied,

@@ -216,8 +216,8 @@ public partial class MainWindow
             await RunOperationAsync("Package.Repair", async token =>
             {
                 var loaded = await catalogClient.ReadAsync(captured.Settings!, package.Receipt.Package.Component, token);
-                if (loaded is not CatalogResult<CatalogSnapshot>.Success success) throw new ManagementException(ManagementError.SourceUnavailable);
-                await packageStore.InstallAsync(captured.Settings!, package.Receipt.Package.Component, package.Id, success.Value.ContentSha256, repair: true, progress: progress, token: token,
+                var catalog = loaded.RequireForManagement();
+                await packageStore.InstallAsync(captured.Settings!, package.Receipt.Package.Component, package.Id, catalog.ContentSha256, repair: true, progress: progress, token: token,
                     configurationStillMatches: () => store.Load(paths) is Outcome<SettingsSnapshot>.Success saved && saved.Value == captured);
             }, installer, package.Receipt.Package);
         }
@@ -257,7 +257,7 @@ public partial class MainWindow
             [new("Running version", currentInstallerVersion), new("Selected version", package.Version)])) return;
         if (await RunOperationAsync("Installer.Activate", async token =>
         {
-            await packageStore.ActivateInstallerAsync(package.Id, token);
+            await packageStore.ActivateInstallerAsync(package.Receipt.Package, package.Receipt.Publisher, token);
             if (bootstrapPath is not null) await BootstrapUpdater.RefreshAsync(packageStore, package.Id, bootstrapPath, token);
         }, true, package.Receipt.Package)) PrepareRestart(package.Version);
     }

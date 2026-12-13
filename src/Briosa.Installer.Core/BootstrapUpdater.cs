@@ -24,8 +24,9 @@ public static class BootstrapUpdater
             component.ValueKind != JsonValueKind.String || component.GetString() != "installer" || !File.Exists(destination))
             throw new ManagementException(ManagementError.InvalidManifest);
         await store.VerifyAsync(id, token).ConfigureAwait(false);
-        var package = store.List().SingleOrDefault(p => p.Id == id && p.Receipt.Package.Component == CatalogComponent.Installer)
-            ?? throw new ManagementException(ManagementError.PackageNotFound);
+        var package = store.GetPackage(id);
+        if (package.Receipt.Package.Component != CatalogComponent.Installer)
+            throw new ManagementException(ManagementError.PackageNotFound);
         var source = SafeFiles.Child(package.Directory, "payload/Briosa.Launcher.exe");
         EnterprisePolicy.Load()?.ValidateInstalled(package.Receipt.Publisher.Fingerprint, store.Root);
         SafeFiles.NoLinks(source);

@@ -26,9 +26,12 @@ internal static partial class Program
             app.Resources.MergedDictionaries.Add(new ResourceDictionary { Source = new Uri("pack://application:,,,/Briosa.Installer;component/Styles.xaml", UriKind.Absolute) });
             using var brandTheme = new BrandTheme(app);
             SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext(Dispatcher.CurrentDispatcher));
+            ExerciseActivityHistory();
             ExerciseSources(directory);
+            ExerciseSettingsRecovery();
             ExercisePublicSourceChoice(directory);
             ExerciseAutomaticCatalogLoading();
+            ExerciseRepairFailures();
             ExerciseAppearance(directory, args);
             ExerciseSdkInstallationOverview();
             ExerciseSdkRegistrationChoices();
@@ -54,6 +57,105 @@ internal static partial class Program
         window.RaiseEvent(new RoutedEventArgs(FrameworkElement.LoadedEvent)); Ready(window);
         PumpUntil(() => Find<Button>(window, "CancelCatalogButton").Visibility != Visibility.Visible);
     }
+    private static void ExerciseRepairFailures()
+    {
+        using var feed = new SignedFeed();
+        var server = feed.AddServer("1.0.0");
+        feed.Publish();
+        var store = new PackageStore(feed.StorePath);
+        store.InstallAsync(feed.Settings, CatalogComponent.Server, server.Id, feed.Hash).GetAwaiter().GetResult();
+        var config = Path.Combine(feed.Root, "settings.json");
+        var settings = new InstallerSettings("https://mirror.example.test/catalog.json");
+        File.WriteAllText(config, SettingsCodec.Serialize(settings));
+        using var handler = new CatalogHandler();
+        using var catalogs = new ReleaseCatalogClient(handler);
+        var window = new MainWindow(new(config), catalogs, store, sdkDiscovery: new FakeSdkDiscovery(), confirmAction: (_, _) => true);
+        Load(window);
+        var rows = Find<ListBox>(window, "CatalogPackages");
+        foreach (var expected in new[] { ManagementError.Cancelled, ManagementError.AccessDenied, ManagementError.UnsupportedEncoding })
+        {
+            rows.SelectedItem = rows.Items.OfType<ServerRow>().Single(p => p.Id == server.Id);
+            handler.HoldNext = true;
+            Click(window, "RepairInstalledButton");
+            PumpUntil(() => handler.Pending is not null);
+            if (expected == ManagementError.Cancelled)
+            {
+                Click(window, "CancelOperationButton");
+                Ready(window);
+                handler.Pending!.SetCanceled();
+            }
+            else
+            {
+                var response = handler.Response();
+                if (expected == ManagementError.AccessDenied) response.StatusCode = HttpStatusCode.Forbidden;
+                else response.Content.Headers.ContentEncoding.Add("gzip");
+                handler.Pending!.SetResult(response);
+                Ready(window);
+            }
+            Require(Find<ListBox>(window, "ActivityList").Items.OfType<ActivityView>().Any(
+                row => row.Entry.Operation == "Package.Repair" && row.Entry.Outcome == expected.ToString()),
+                "Repair did not preserve " + expected + " in Activity.");
+            Require(Find<TextBlock>(window, "OperationStatusText").Text == ManagementException.MessageFor(expected),
+                "Repair lost the guidance for " + expected + ".");
+            store.VerifyAsync(server.Id).GetAwaiter().GetResult();
+        }
+        window.Close();
+    }
+
+    private static void ExerciseSettingsRecovery()
+    {
+        using var feed = new SignedFeed();
+        var path = Path.Combine(feed.Root, "settings.json");
+        File.WriteAllText(path, "{broken");
+        using var handler = new CatalogHandler { FailNext = true };
+        using var catalogs = new ReleaseCatalogClient(handler);
+        var approve = false;
+        var confirmations = 0;
+        var window = new MainWindow(new(path), catalogs, new PackageStore(feed.StorePath), sdkDiscovery: new FakeSdkDiscovery(),
+            confirmAction: (_, text) =>
+            {
+                Require(text.Contains("publisher approvals", StringComparison.Ordinal), "Removal hid the loss of approval.");
+                confirmations++;
+                return approve;
+            });
+        Load(window);
+        Page(window, "SettingsNavigation");
+        var field = Find<TextBox>(window, "ServerCatalog");
+        var import = Find<Button>(window, "ImportSettingsButton");
+        var reload = Find<Button>(window, "ReloadSettingsButton");
+        var status = Find<TextBlock>(window, "StatusText");
+        var blocked = !field.IsEnabled && !import.IsEnabled && !Find<ComboBox>(window, "ThemeSelector").IsEnabled && reload.IsEnabled;
+        field.Text = "https://unapplied.example.test/catalog.json";
+        var untouched = !window.IsSavingSettings && !status.Text.Contains("Saving changes", StringComparison.Ordinal) &&
+            File.ReadAllText(path) == "{broken";
+
+        var saved = new InstallerSettings("https://approved.example.test/catalog.json",
+            ServerAuthentication: "windows", ServerPublisherKey: feed.PublicKey);
+        File.WriteAllText(path, SettingsCodec.Serialize(saved));
+        Click(window, "ReloadSettingsButton"); Ready(window);
+        Require(field.IsEnabled && import.IsEnabled && field.Text == saved.ServerCatalog,
+            "Reloading a corrected settings file did not restore editing and import.");
+        field.Clear();
+        Saved(window);
+        InstallerSettings ReadBack() => ((Outcome<SettingsSnapshot>.Success)new SettingsStore().Load(new(path))).Value.Settings!;
+        Require(ReadBack() == saved && !status.Text.Contains("saved automatically", StringComparison.Ordinal),
+            "An empty server field removed the approved source or falsely reported success.");
+        Require(blocked && untouched, "An unreadable settings file accepted unsavable edits.");
+        Find<ComboBox>(window, "ThemeSelector").SelectedIndex = 2; Saved(window);
+        Require(ReadBack() == (saved with { Theme = "dark" }),
+            "Changing the theme during an incomplete edit lost the saved source or appearance.");
+        Click(window, "ReloadSettingsButton"); Ready(window);
+        Require(field.Text == saved.ServerCatalog, "Reload did not restore the saved source.");
+        Click(window, "RemoveSourcesButton"); Ready(window);
+        Require(confirmations == 1 && ReadBack() == (saved with { Theme = "dark" }),
+            "Declining removal changed saved settings.");
+        approve = true;
+        Click(window, "RemoveSourcesButton"); Ready(window);
+        Require(confirmations == 2 && ReadBack() == new InstallerSettings(Theme: "dark") && field.Text.Length == 0,
+            "Confirmed removal did not retain appearance and remove only the sources and approvals.");
+        window.Close();
+    }
+
     private static void ExerciseAutomaticCatalogLoading()
     {
         using var feed = new SignedFeed();
@@ -375,6 +477,33 @@ internal static partial class Program
         releases.SelectedItem = releases.Items.OfType<InstallerRelease>().Single(p => p.Package.Id == older.Id);
         Click(window, "UseReleaseButton"); Ready(window);
         Require(store.ResolveActiveInstallerAsync().GetAwaiter().GetResult()!.Contains(older.Id, StringComparison.Ordinal), "Explicit rollback was not selected.");
+        // The publisher moved the same files. Reuse must select the verified
+        // installed version, even though its receipt has the previous paths.
+        feed.Relocate(installer);
+        feed.Publish();
+        Click(window, "CheckUpdatesButton"); PumpUntil(() => Find<Button>(window, "CheckUpdatesButton").IsEnabled);
+        releases.SelectedItem = releases.Items.OfType<InstallerRelease>().Single(p => p.Package.Id == installer.Id);
+        Click(window, "UseReleaseButton"); Ready(window);
+        Require(store.ReadInstallerSelection()?.Id == installer.Id, "A catalog path change prevented reuse of the verified installer.");
+        releases.SelectedItem = releases.Items.OfType<InstallerRelease>().Single(p => p.Package.Id == older.Id);
+        Click(window, "UseReleaseButton"); Ready(window);
+        Require(store.ReadInstallerSelection()?.Id == older.Id, "Rollback after installer reuse failed.");
+        // The same bytes now belong to another approved publisher. The loaded
+        // catalog still represents the original publisher's reviewed release.
+        using var otherPublisher = new SignedFeed();
+        store.Remove(installer.Id);
+        feed.Publish(publisher: otherPublisher);
+        var replaced = store.InstallAsync(feed.Settings with { ServerPublisherKey = otherPublisher.PublicKey },
+            CatalogComponent.Installer, installer.Id, feed.Hash).GetAwaiter().GetResult();
+        var receipt = Path.Combine(replaced.Directory, "receipt.json");
+        var before = File.ReadAllBytes(receipt);
+        feed.Publish();
+        releases.SelectedItem = releases.Items.OfType<InstallerRelease>().Single(p => p.Package.Id == installer.Id);
+        Click(window, "UseReleaseButton"); Ready(window);
+        Require(Find<TextBlock>(window, "UpdateOperationStatusText").Text.Contains("do not match", StringComparison.Ordinal),
+            "Reusing an installer from a different publisher did not report a mismatch.");
+        Require(store.ReadInstallerSelection()?.Id == older.Id && before.SequenceEqual(File.ReadAllBytes(receipt)),
+            "Refused installer reuse changed the selection or receipt.");
         downloaded.SelectedItem = downloaded.Items.OfType<DownloadedInstaller>().Single(p => p.Package.Id == installer.Id);
         Click(window, "RemoveInstallerButton"); Ready(window);
         Require(store.List().Count == 2, "Removing an inactive installer affected server inventory.");

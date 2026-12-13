@@ -146,9 +146,10 @@ public static class ManagementCommands
             else if (group == "settings-export")
             {
                 var destination = Path.GetFullPath(Required("--output"));
+                var document = SettingsCodec.Serialize(Settings());
                 using var file = new FileStream(destination, FileMode.CreateNew, FileAccess.Write, FileShare.None);
                 using var writer = new StreamWriter(file);
-                writer.Write(SettingsCodec.Serialize(Settings()));
+                writer.Write(document);
             }
             if (!(group == "packages" && action is "install" or "repair") && !(group == "diagnostics" && action == "sdk")) output.WriteLine("Completed.");
             return 0;
