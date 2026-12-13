@@ -70,12 +70,13 @@ public sealed class PackageStore
             if (IsMachineStore && OperatingSystem.IsWindows()) WindowsStoreProtection.ValidateTree(directory);
             var receipt = InstallerJson.Read<PackageReceipt>(Path.Combine(directory, "receipt.json"), 8 * 1024 * 1024);
             if (receipt.SchemaVersion != 1 || receipt.Package is null || receipt.Package.Id != Path.GetFileName(directory) ||
-                receipt.Package.Artifact is null || receipt.Files is null || receipt.Files.Count == 0 ||
+                !ReleaseVersion.IsValid(receipt.Package.Version) || receipt.Package.Artifact is null || receipt.Files is null || receipt.Files.Count == 0 ||
                 receipt.Publisher is null || receipt.Publisher.Fingerprint is not { Length: 64 })
                 throw new ManagementException(ManagementError.InvalidManifest);
             result.Add(new(receipt, directory));
         }
-        return result.OrderBy(p => p.Target, StringComparer.Ordinal).ThenBy(p => p.Version, StringComparer.Ordinal).ToList();
+        return result.OrderBy(p => p.Target, StringComparer.Ordinal)
+            .ThenBy(p => p.Version, Comparer<string>.Create(ReleaseVersion.Compare)).ToList();
     }
     public async Task VerifyAsync(string id, CancellationToken token = default)
     {

@@ -26,6 +26,7 @@ internal static partial class Program
             app.Resources.MergedDictionaries.Add(new ResourceDictionary { Source = new Uri("pack://application:,,,/Briosa.Installer;component/Styles.xaml", UriKind.Absolute) });
             using var brandTheme = new BrandTheme(app);
             SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext(Dispatcher.CurrentDispatcher));
+            ExerciseActivityHistory();
             ExerciseSources(directory);
             ExercisePublicSourceChoice(directory);
             ExerciseAutomaticCatalogLoading();
