@@ -179,7 +179,7 @@
           <TabControl x:Name="SettingsSections" ItemContainerStyle="{StaticResource SettingsSection}" Background="Transparent" BorderThickness="0" AutomationProperties.Name="Settings sections">
             <TabItem x:Name="SourcesSection" Header="Package sources">
               <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Padding="0,16,12,0">
-                <StackPanel>
+                <StackPanel x:Name="SourceEditor">
                   <Border Style="{StaticResource Card}">
                     <StackPanel>
                       <TextBlock Text="Server packages" Style="{StaticResource SectionHeading}" />
@@ -194,6 +194,7 @@
                       <WrapPanel>
                         <Button x:Name="ServerSecurityButton" Content="Access and publisher…" Click="ServerSecurityClicked" Margin="0,0,8,8" />
                         <Button x:Name="TestServerButton" Content="_Test connection" Click="TestSourceClicked" Tag="Server" Margin="0,0,8,8" />
+                        <Button x:Name="RemoveSourcesButton" Content="Remove saved sources…" Click="RemoveSourcesClicked" Margin="0,0,8,8" />
                       </WrapPanel>
                       <TextBlock x:Name="ServerSecurityText" Style="{StaticResource Muted}" FontSize="12" />
                       <TextBlock x:Name="ServerTestText" Text="Not tested. Testing reads metadata only." TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite" Margin="0,10,0,0" />

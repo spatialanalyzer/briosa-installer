@@ -16,7 +16,7 @@ public partial class MainWindow
 
     private async void UsePublicSourceClicked(object sender, RoutedEventArgs e)
     {
-        if (busy || reviewing || IsSavingSettings || publicDefaults is null || HasSource) return;
+        if (busy || reviewing || IsSavingSettings || snapshot is null || publicDefaults is null || HasSource) return;
         var baseline = editorBaseline;
         PopulateEditor(publicDefaults with { Theme = CurrentSettings().Theme });
         editorBaseline = baseline;
@@ -31,7 +31,7 @@ public partial class MainWindow
 
     private void ThemeChanged(object sender, SelectionChangedEventArgs e)
     {
-        if (!initialized || populating) return;
+        if (!initialized || populating || snapshot is null) return;
         var settings = CurrentSettings();
         BrandTheme.ApplyPreference(Application.Current, settings.Theme);
         ScheduleSettings();
@@ -124,9 +124,37 @@ public partial class MainWindow
         { StatusText.Text = failure.Error.Message; return; }
         new DetailsDialog("Settings JSON", SettingsCodec.Serialize(settings)) { Owner = this }.ShowDialog();
     }
+    private async void RemoveSourcesClicked(object sender, RoutedEventArgs e)
+    {
+        if (busy || reviewing || externalChange || IsSavingSettings || sourceTest is not null ||
+            snapshot is not { Settings.ServerCatalog.Length: > 0 } captured) return;
+        if (!ConfirmAction("Remove saved package sources?",
+            "Remove the server and installer catalog settings and their saved publisher approvals? " +
+            "Installed packages, stored credentials and appearance preferences will be kept." +
+            (captured.Origin == SettingsOrigin.MachineDefaults ? " Only your personal settings file will change." : ""),
+            "Remove sources")) return;
+        SetBusy(true);
+        try
+        {
+            var preferences = new InstallerSettings(Theme: captured.Settings.Theme);
+            var saved = await Task.Run(() => store.Save(captured, preferences));
+            if (saved is Outcome<SettingsSnapshot>.Failure failure)
+            {
+                settingsError = failure.Error.Message;
+                externalChange = failure.Error.Code == ConfigurationError.SaveConflict;
+                StatusText.Text = "Sources could not be removed. " + settingsError;
+                RecordActivity("Settings.Save", failure.Error.Code.ToString());
+                return;
+            }
+            RecordActivity("Settings.Save", "Succeeded");
+            await ReloadAsync();
+        }
+        finally { SetBusy(false); }
+    }
+
     private async void ImportSettingsClicked(object sender, RoutedEventArgs e)
     {
-        if (busy) return;
+        if (busy || snapshot is null) return;
         await PersistSettingsAsync();
         var dialog = new OpenFileDialog { Filter = "Installer settings (*.json)|*.json" };
         if (dialog.ShowDialog(this) != true) return;
@@ -138,7 +166,8 @@ public partial class MainWindow
         InvalidateCatalog(); InvalidateSourceTests(); UpdateInterface();
         SettingsSections.SelectedItem = SourcesSection;
         ScheduleSettings(); await PersistSettingsAsync();
-        if (settingsError is null) StatusText.Text = "Settings imported and applied. Credentials were not imported.";
+        if (settingsError is null && snapshot?.Settings == settings)
+            StatusText.Text = "Settings imported and applied. Credentials were not imported.";
     }
     private void ExportSettingsClicked(object sender, RoutedEventArgs e)
     {

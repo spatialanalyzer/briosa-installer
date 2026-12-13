@@ -110,6 +110,18 @@ public defaults are offered through **Use Briosa public source** only when no
 source is selected. Opening the app, changing appearance, or navigating does not
 select those defaults or make a public request.
 
+If the settings file cannot be read, repair it on disk and choose **Reload from
+disk** in Settings. Editing and import stay disabled until the file loads.
+Clearing **Server catalog** leaves the last saved source, authentication mode
+and publisher approval in place. To remove both catalog sources and their
+publisher approvals, choose **Remove saved sources** and confirm. This keeps
+appearance preferences, stored credentials and installed packages. When using
+machine defaults, the change applies only to your personal settings file.
+
+A file containing only appearance preferences passes `settings validate`.
+`catalog list` and `catalog preview` return exit code 3 (`SetupRequired`) until
+you configure a source.
+
 ## Optional machine policy
 
 An administrator can protect `%PROGRAMDATA%\Briosa\Installer\policy.json` with:
