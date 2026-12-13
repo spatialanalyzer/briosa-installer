@@ -16,6 +16,7 @@ public partial class MainWindow
 
     private void ScheduleSettings(bool debounce = false)
     {
+        if (snapshot is null) return;
         settingsEditVersion++;
         settingsTimer.Stop();
         dirty = CurrentSettings() != editorBaseline;
@@ -45,7 +46,10 @@ public partial class MainWindow
             {
                 var version = settingsEditVersion;
                 var editor = CurrentSettings();
-                var invalid = (SettingsCodec.ValidateDocument(editor) as Outcome<InstallerSettings>.Failure)?.Error;
+                // A preferences-only file is valid before setup. Once configured, clearing
+                // the field is an incomplete edit until the user explicitly removes sources.
+                var validation = HasSource ? SettingsCodec.Validate(editor) : SettingsCodec.ValidateDocument(editor);
+                var invalid = (validation as Outcome<InstallerSettings>.Failure)?.Error;
                 // A partially typed source must not block an independent appearance
                 // change or replace the last valid source with incomplete input.
                 var settings = invalid is null ? editor : (snapshot.Settings ?? new()) with { Theme = editor.Theme };
@@ -75,9 +79,11 @@ public partial class MainWindow
                 }
                 dirty = CurrentSettings() != editorBaseline;
                 if (version != settingsEditVersion) continue;
-                settingsError = invalid?.Message;
-                StatusText.Text = invalid is null ? "Settings are saved automatically." :
-                    "This source change has not been applied. " + invalid.Message;
+                settingsError = HasSource && editor.ServerCatalog.Length == 0
+                    ? "The saved source and publisher approval are unchanged. Enter a catalog or choose Remove saved sources."
+                    : invalid?.Message;
+                StatusText.Text = settingsError is null ? "Settings are saved automatically." :
+                    "This source change has not been applied. " + settingsError;
                 break;
             }
         }

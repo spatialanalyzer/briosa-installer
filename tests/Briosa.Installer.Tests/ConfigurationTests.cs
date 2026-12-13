@@ -251,6 +251,37 @@ public sealed class ConfigurationTests : IDisposable
         Assert.Equal("dark", Load().Settings!.Theme);
     }
 
+    [Fact]
+    public async Task FailedExportDoesNotReserveItsOutputName()
+    {
+        var output = Path.Combine(directory, "backup.json");
+        var arguments = new[] { "settings-export", "--config", UserFile, "--output", output };
+        File.WriteAllText(UserFile, "{invalid");
+        Assert.Equal(6, await ManagementCommands.RunAsync(arguments, TextWriter.Null, TextWriter.Null));
+        Assert.False(File.Exists(output));
+        File.WriteAllText(UserFile, SettingsCodec.Serialize(ServerOnly));
+        Assert.Equal(0, await ManagementCommands.RunAsync(arguments, TextWriter.Null, TextWriter.Null));
+        var expected = File.ReadAllBytes(output);
+        Assert.Equal(ServerOnly, Assert.IsType<Outcome<InstallerSettings>.Success>(SettingsCodec.Parse(File.ReadAllText(output))).Value);
+        File.WriteAllText(UserFile, SettingsCodec.Serialize(ServerOnly with { Theme = "dark" }));
+        Assert.Equal(6, await ManagementCommands.RunAsync(arguments, TextWriter.Null, TextWriter.Null));
+        Assert.Equal(expected, File.ReadAllBytes(output));
+    }
+
+    [Theory]
+    [InlineData("list")]
+    [InlineData("preview")]
+    public async Task CatalogNeedsSetupEvenAfterSavingAppearance(string command)
+    {
+        Assert.Equal(0, Cli("settings", "set", "--theme", "dark"));
+        Assert.Equal(0, Cli("settings", "validate"));
+        string[] args = command == "list" ? [command, "--component", "server"]
+            : [command, "--component", "server", "--id", "sample"];
+        using var error = new StringWriter();
+        Assert.Equal(3, await CatalogCommands.RunAsync(args, TextWriter.Null, error, Paths));
+        Assert.Contains("SetupRequired", error.ToString(), StringComparison.Ordinal);
+    }
+
     private SettingsSnapshot Load() => Assert.IsType<Outcome<SettingsSnapshot>.Success>(store.Load(Paths)).Value;
     private SettingsSnapshot Save(SettingsSnapshot snapshot, InstallerSettings settings) =>
         Assert.IsType<Outcome<SettingsSnapshot>.Success>(store.Save(snapshot, settings)).Value;

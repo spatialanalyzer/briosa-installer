@@ -80,8 +80,10 @@ public partial class MainWindow : Window
             externalChange = false; settingsError = null;
             if (loaded is Outcome<SettingsSnapshot>.Failure failure)
             {
-                settingsError = failure.Error.Message;
-                StatusText.Text = failure.Error.Message; CatalogStatusText.Text = "Settings need attention. Open package source settings.";
+                publicDefaults = null;
+                dirty = false;
+                settingsError = failure.Error.Message + " Correct the settings file and reload from disk to enable editing and import.";
+                StatusText.Text = settingsError; CatalogStatusText.Text = "Settings need attention. Open package source settings.";
                 RecordActivity("Settings.Load", failure.Error.Code.ToString()); return;
             }
             publicDefaults = null;
@@ -132,7 +134,7 @@ public partial class MainWindow : Window
 
     private void SourceChanged(object sender, RoutedEventArgs e)
     {
-        if (!initialized || populating) return;
+        if (!initialized || populating || snapshot is null) return;
         UpdateEffectiveSource();
         InvalidateCatalog(); InvalidateSourceTests(); UpdateSecurityLabels();
         ScheduleSettings(debounce: sender is TextBox);
@@ -151,7 +153,7 @@ public partial class MainWindow : Window
     {
         if (!initialized) return;
         InstallerSourceOverride.Visibility = Show(SameSource.IsChecked != true);
-        InstallerCatalog.IsEnabled = SameSource.IsChecked != true && !busy && !reviewing;
+        InstallerCatalog.IsEnabled = snapshot is not null && SameSource.IsChecked != true && !busy && !reviewing;
         var effective = CurrentSettings().EffectiveInstallerCatalog;
         EffectiveSource.Text = string.IsNullOrWhiteSpace(effective) ? "Choose the server source above, or use a separate update source." :
             (SameSource.IsChecked == true ? "Shares the server catalog, authentication, and publisher.\n" : "Separate source for installer updates.\n") + effective;
@@ -206,18 +208,23 @@ public partial class MainWindow : Window
     {
         if (!initialized) return;
         var editable = !busy && !reviewing;
+        var settingsEditable = editable && snapshot is not null;
+        SourceEditor.IsEnabled = snapshot is not null;
         UsePublicSourceButton.Visibility = UsePublicSourceSettingsButton.Visibility = Show(publicDefaults is not null && !HasSource);
-        UsePublicSourceButton.IsEnabled = UsePublicSourceSettingsButton.IsEnabled = editable && !IsSavingSettings;
+        UsePublicSourceButton.IsEnabled = UsePublicSourceSettingsButton.IsEnabled = settingsEditable && !IsSavingSettings;
+        RemoveSourcesButton.Visibility = Show(HasSource);
+        RemoveSourcesButton.IsEnabled = settingsEditable && !externalChange && !IsSavingSettings && sourceTest is null;
         var configured = HasSource && !dirty && !externalChange && !IsSavingSettings;
         SettingsRecoveryBar.Visibility = Show(settingsError is not null);
         UnsavedNavigationText.Visibility = Show(settingsError is not null);
         RetrySettingsButton.IsEnabled = editable && !externalChange && snapshot is not null && !IsSavingSettings;
         ReloadButton.IsEnabled = ReloadSettingsButton.IsEnabled = editable && !writingSettings;
-        JsonButton.IsEnabled = ImportSettingsButton.IsEnabled = ExportSettingsButton.IsEnabled = editable;
-        ServerCatalog.IsEnabled = SameSource.IsEnabled = editable;
-        ThemeSelector.IsEnabled = editable;
-        ServerSecurityButton.IsEnabled = InstallerSecurityButton.IsEnabled = editable && sourceTest is null;
-        TestServerButton.IsEnabled = TestInstallerButton.IsEnabled = editable && sourceTest is null;
+        ReloadSettingsButton.Content = snapshot is null ? "Reload from disk" : "Use saved values";
+        JsonButton.IsEnabled = ImportSettingsButton.IsEnabled = ExportSettingsButton.IsEnabled = settingsEditable;
+        ServerCatalog.IsEnabled = SameSource.IsEnabled = settingsEditable;
+        ThemeSelector.IsEnabled = settingsEditable;
+        ServerSecurityButton.IsEnabled = InstallerSecurityButton.IsEnabled = settingsEditable && sourceTest is null;
+        TestServerButton.IsEnabled = TestInstallerButton.IsEnabled = settingsEditable && sourceTest is null;
         CancelSourceTestButton.Visibility = Show(sourceTest is not null);
         StoreScope.IsEnabled = editable; RefreshInstallerVersionsButton.IsEnabled = editable;
         UpdateEffectiveSource();
