@@ -31,6 +31,20 @@ public sealed class InstallationFailureTests
             await File.ReadAllBytesAsync(original));
     }
 
+    [Fact]
+    public async Task RefreshAtAnUnmappedDriveRootReachesTheManifestRead()
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        // A missing drive has no parent receipt and no manifest. Never map a drive or write to its root.
+        var root = "ZYXWVUTSRQPONMLKJIHGFEDCBA".Select(letter => letter + @":\")
+            .Except(Directory.GetLogicalDrives(), StringComparer.OrdinalIgnoreCase).FirstOrDefault();
+        if (root is null) return;
+        using var feed = new SignedFeed();
+        await Assert.ThrowsAsync<DirectoryNotFoundException>(() =>
+            BootstrapUpdater.RefreshAsync(new PackageStore(feed.StorePath), "briosa-installer-1.0.0-win-x64",
+                Path.Combine(root, "Briosa.Launcher.exe")));
+    }
+
     [Theory]
     [InlineData(@"C:\")]
     [InlineData(@"Z:\")]
@@ -144,6 +158,23 @@ public sealed class InstallationFailureTests
         await Assert.ThrowsAsync<IOException>(() =>
             transport.DownloadAsync(server.Artifact, Path.Combine(feed.Root, "download.zip"), null, default));
         Assert.Equal(1, handler.Downloads);
+    }
+
+    [Fact]
+    public async Task AReadErrorFromALocalPackageIsNotAConnectionFailure()
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        using var feed = new SignedFeed();
+        var artifact = feed.AddServer("1.0.0").Artifact;
+        using var transport = new SourceTransport(new SourceSettings(feed.CatalogPath));
+        // Permit the second open, then make the first read fail on a locked byte.
+        using (var file = new FileStream(transport.Location(artifact.Path), FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
+        {
+            file.Lock(0, 1);
+            await Assert.ThrowsAsync<IOException>(() =>
+                transport.DownloadAsync(artifact, Path.Combine(feed.Root, "locked.zip"), null, default));
+        }
+        await transport.DownloadAsync(artifact, Path.Combine(feed.Root, "unlocked.zip"), null, default);
     }
 
     private sealed class FailingProgress(IOException failure) : IProgress<long>
