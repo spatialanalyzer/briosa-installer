@@ -27,8 +27,21 @@ public sealed class SourceTransport : IDisposable
 
     public async Task<byte[]> MetadataAsync(string? relative, int maximum, CancellationToken token)
     {
+        if (relative is not null && !ReleaseCatalogCodec.IsSafeReference(relative)) throw new ManagementException(ManagementError.InvalidInput);
+        return await ReadMetadataAsync(Location(relative), maximum, token).ConfigureAwait(false);
+    }
+    internal Task<byte[]> SignatureAsync(CancellationToken token)
+    {
+        // The validated catalog location belongs to Settings. Only references supplied
+        // by the catalog use the restricted relative-path grammar.
+        var catalog = source.Catalog.StartsWith("https://", StringComparison.OrdinalIgnoreCase)
+            ? new Uri(source.Catalog).AbsoluteUri : source.Catalog;
+        return ReadMetadataAsync(catalog + ".signature.json", 16384, token);
+    }
+    private async Task<byte[]> ReadMetadataAsync(string location, int maximum, CancellationToken token)
+    {
         using var output = new MemoryStream();
-        await CopyAsync(relative, output, maximum, null, null, token).ConfigureAwait(false);
+        await CopyAsync(location, output, maximum, null, null, token).ConfigureAwait(false);
         return output.ToArray();
     }
     public async Task DownloadAsync(ArtifactReference artifact, string destination, IProgress<long>? progress, CancellationToken token)
@@ -36,16 +49,14 @@ public sealed class SourceTransport : IDisposable
         if (!ReleaseCatalogCodec.IsSafeReference(artifact.Path) || artifact.Size is < 1 or > 2L * 1024 * 1024 * 1024)
             throw new ManagementException(ManagementError.LimitExceeded);
         await using var output = new FileStream(destination, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None, 81920, true);
-        await CopyAsync(artifact.Path, output, artifact.Size, artifact.Size, progress, token).ConfigureAwait(false);
+        await CopyAsync(Location(artifact.Path), output, artifact.Size, artifact.Size, progress, token).ConfigureAwait(false);
         output.Position = 0;
         var digest = Convert.ToHexString(await SHA256.HashDataAsync(output, token).ConfigureAwait(false)).ToLowerInvariant();
         if (digest != artifact.Sha256) throw new ManagementException(ManagementError.IntegrityFailure);
         output.Flush(true);
     }
-    private async Task CopyAsync(string? relative, Stream output, long maximum, long? expected, IProgress<long>? progress, CancellationToken token)
+    private async Task CopyAsync(string location, Stream output, long maximum, long? expected, IProgress<long>? progress, CancellationToken token)
     {
-        if (relative is not null && !ReleaseCatalogCodec.IsSafeReference(relative)) throw new ManagementException(ManagementError.InvalidInput);
-        var location = Location(relative);
         HttpResponseMessage? response = null;
         try
         {
@@ -69,7 +80,7 @@ public sealed class SourceTransport : IDisposable
                     HttpStatusCode.NotFound => ManagementError.PackageNotFound,
                     _ => ManagementError.SourceUnavailable,
                 });
-                if (response.Content.Headers.ContentEncoding.Count != 0) throw new ManagementException(ManagementError.SourceUnavailable);
+                if (response.Content.Headers.ContentEncoding.Count != 0) throw new ManagementException(ManagementError.UnsupportedEncoding);
                 if (response.Content.Headers.ContentLength > maximum) throw new ManagementException(ManagementError.LimitExceeded);
                 input = await response.Content.ReadAsStreamAsync(token).ConfigureAwait(false);
             }

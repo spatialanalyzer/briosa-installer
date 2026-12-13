@@ -103,6 +103,19 @@ standard input or through a hidden interactive prompt. `trust import` requires
 the public-key file and approved fingerprint. `catalog preview` supplies the
 catalog digest required by `packages install` or `packages repair --yes`.
 
+Use the [managed server artifact name](https://github.com/spatialanalyzer/briosa/blob/main/docs/architecture/release-catalog.md)
+as the server package ID. A publisher can move an archive or its provenance
+within a newly signed catalog. Repair and installer reuse still check the
+publisher, product identity, file sizes and digests against the original receipt.
+
+If a receipt is missing or damaged, the installed list can omit that package.
+Verify the known ID with `packages verify --id <id>`. When the receipt cannot
+establish the original publisher and artifact, in-place repair fails with
+`InvalidManifest`. Review the exact ID and retain any needed files before
+running `packages remove --id <id> --yes`. Then review the signed catalog
+and perform a fresh installation. Select another installer before removing
+the active one.
+
 No failure switches to public hosting. HTTPS uses normal Windows certificate and
 proxy behavior. Bearer tokens, Basic credentials, and explicitly selected Windows
 authentication are implemented; browser-based SSO/token refresh is not automated.

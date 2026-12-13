@@ -104,14 +104,12 @@ public partial class MainWindow
             var progress = PackageProgress(true);
             if (await RunOperationAsync("Installer.Update", async token =>
             {
-                var existing = packageStore.List().SingleOrDefault(p => p.Id == package.Id);
+                var existing = packageStore.List().SingleOrDefault(p => string.Equals(p.Id, package.Id, StringComparison.OrdinalIgnoreCase));
                 if (existing is null)
                     await packageStore.InstallAsync(captured.Settings!, CatalogComponent.Installer, package.Id, catalog.ContentSha256,
                         progress: progress, token: token, configurationStillMatches: () => store.Load(paths) is Outcome<SettingsSnapshot>.Success saved && saved.Value == captured);
-                else if (existing.Receipt.Package != package || existing.Receipt.Publisher.Fingerprint != catalog.Publisher.Fingerprint)
-                    throw new ManagementException(ManagementError.IntegrityFailure);
                 if (store.Load(paths) is not Outcome<SettingsSnapshot>.Success current || current.Value != captured) throw new ManagementException(ManagementError.InvalidInput);
-                await packageStore.ActivateInstallerAsync(package.Id, token);
+                await packageStore.ActivateInstallerAsync(package, catalog.Publisher, token);
                 if (bootstrapPath is not null) await BootstrapUpdater.RefreshAsync(packageStore, package.Id, bootstrapPath, token);
             }, true, package)) PrepareRestart(package.Version);
         }

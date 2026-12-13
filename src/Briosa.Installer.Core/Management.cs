@@ -9,17 +9,22 @@ public enum ManagementError
     LimitExceeded, UntrustedPublisher, InvalidSignature, ExpiredCatalog, CatalogRollback,
     IntegrityFailure, UnsafeArchive, InvalidManifest, PackageNotFound, AlreadyInstalled,
     StoreBusy, InUse, Cancelled, TimedOut, PolicyDenied, RecoveryRequired, UnsupportedPlatform, BootstrapUpdateFailed,
-    RegistrationIncomplete,
+    RegistrationIncomplete, UnsupportedEncoding,
 }
 
-public sealed class ManagementException(ManagementError code) : Exception(MessageFor(code))
+public sealed class ManagementException : Exception
 {
-    public ManagementError Code { get; } = code;
+    public ManagementException(ManagementError code) : this(code, MessageFor(code)) { }
+    private ManagementException(ManagementError code, string message) : base(message) => Code = code;
+    public ManagementError Code { get; }
+    internal static ManagementException InvalidReceipt() => new(ManagementError.InvalidManifest,
+        "The package receipt is missing or damaged. Remove the package by its known ID, then perform a fresh reviewed installation.");
     public static string MessageFor(ManagementError code) => code switch
     {
         ManagementError.AuthenticationRequired => "The source requires a valid credential. Update it in Settings and retry.",
         ManagementError.AccessDenied => "Access was denied. Check your repository permissions or run machine deployment from an authorized administrator terminal.",
         ManagementError.RedirectRejected => "The source redirected the request. Configure its final catalog location.",
+        ManagementError.UnsupportedEncoding => "The source response uses an unsupported content encoding. Configure the mirror or proxy to omit Content-Encoding.",
         ManagementError.UntrustedPublisher => "Import an approved publisher public key before installing. Confirm its fingerprint through a trusted channel.",
         ManagementError.InvalidSignature => "Catalog publisher verification failed. No package was installed.",
         ManagementError.ExpiredCatalog => "The signed catalog is expired or not yet valid. Obtain a current catalog from your source.",

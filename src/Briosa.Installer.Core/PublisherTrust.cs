@@ -43,6 +43,8 @@ public static class PublisherTrust
         try
         {
             if (signatureBytes.Length > 16384) throw new ManagementException(ManagementError.InvalidSignature);
+            if (signatureBytes.AsSpan().StartsWith(Encoding.UTF8.Preamble))
+                signatureBytes = signatureBytes[Encoding.UTF8.Preamble.Length..];
             using var json = JsonDocument.Parse(signatureBytes);
             var names = json.RootElement.EnumerateObject().Select(p => p.Name).ToArray();
             if (names.Distinct(StringComparer.Ordinal).Count() != names.Length) throw new ManagementException(ManagementError.InvalidSignature);
