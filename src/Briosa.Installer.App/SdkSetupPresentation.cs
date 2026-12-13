@@ -62,21 +62,26 @@ public sealed record SdkSetupPresentation(string Title, string Summary, string F
             .Select(product => (Product: product, Version: ParseRelease(product.Version))).ToArray();
         var newest = report.Observations.Any(o => o.Kind == "Discovery incomplete") ||
             installed.Any(i => i.Version is null) ? null : installed.Select(i => i.Version).Max();
+        var registered = report.Observations.Where(o => o.Kind == SdkReport.ConfiguredRegistration).ToArray();
+        if (registered.Length > 0 && (ConfiguredRelease(registered) is not { } current || current > newest))
+            newest = null;
         return installed.Select(i => new SdkInstallationChoice(i.Product, newest is not null && i.Version == newest &&
             report.Observations.Any(o => o.Kind == "Installed SDK file" && o.State == SdkEvidenceState.Observed &&
                 ParseRelease(o.Version) == newest && Matches(i.Product, o)))).ToArray();
     }
 
+    private static Version? ConfiguredRelease(SdkObservation[] registered)
+    {
+        if (registered.Any(o => o.State is not (SdkEvidenceState.Observed or SdkEvidenceState.UnquotedPath))) return null;
+        var versions = registered.Select(o => ParseRelease(o.Version)).Distinct().ToArray();
+        return versions.Length == 1 ? versions[0] : null;
+    }
+
     private static string RecommendNewestSdk(SdkReport report, SdkObservation[] registered)
     {
-        // Recommend only from complete, comparable local evidence; never turn an
-        // ambiguous registration into a version choice or recommend a downgrade.
-        if (registered.Length == 0 ||
-            registered.Any(o => o.State is not (SdkEvidenceState.Observed or SdkEvidenceState.UnquotedPath))) return "";
-        var current = registered.Select(o => ParseRelease(o.Version)).Distinct().ToArray();
+        if (ConfiguredRelease(registered) is not { } current) return "";
         var recommended = RegistrationChoices(report).FirstOrDefault(i => i.IsRecommended);
-        if (current.Length != 1 || current[0] is null || recommended is null ||
-            current[0] >= ParseRelease(recommended.Installation.Version)) return "";
+        if (recommended is null || current >= ParseRelease(recommended.Installation.Version)) return "";
         return "The registered SDK does not match the latest SA release installed on this machine. " +
             "For most users, we strongly recommend registering the SDK included with that release. " +
             "Keeping an older SDK is valid when your workflow requires it. Select Change SDK… to review.";

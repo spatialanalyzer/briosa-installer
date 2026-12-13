@@ -6,6 +6,33 @@ namespace Briosa.Installer.Tests;
 public sealed class ActivityPresentationTests
 {
     [Fact]
+    public async Task InstalledVersionsFollowReleasePrecedenceWithinOneTarget()
+    {
+        using var feed = new SignedFeed();
+        var packages = new[] { feed.AddServer("0.13.0"), feed.AddServer("0.9.2"), feed.AddServer("0.10.0") };
+        feed.Publish();
+        var store = new PackageStore(feed.StorePath);
+        foreach (var package in packages)
+            await store.InstallAsync(feed.Settings, CatalogComponent.Server, package.Id, feed.Hash);
+        Assert.Equal(["0.9.2", "0.10.0", "0.13.0"], store.List().Select(package => package.Version));
+    }
+
+    [Fact]
+    public void PackageOptionsImmediatelyFollowTheirCommandInHelp()
+    {
+        using var output = new StringWriter();
+        Assert.Equal(0, Cli.CliApplication.Run(["--help"], output, TextWriter.Null, new("unused")));
+        var lines = output.ToString().Split('\n', StringSplitOptions.TrimEntries);
+        var packages = Array.FindIndex(lines, line => line.StartsWith("packages list|", StringComparison.Ordinal));
+        Assert.True(packages >= 0);
+        Assert.StartsWith("[--id <package-id>] [--component server|installer] [--config <file>]", lines[packages + 1]);
+        Assert.StartsWith("[--catalog-sha256 <reviewed-catalog-digest>] [--yes]", lines[packages + 2]);
+        var plan = Array.FindIndex(lines, line => line.StartsWith("sdk plan ", StringComparison.Ordinal));
+        Assert.True(plan > packages + 2);
+        Assert.StartsWith("sdk use ", lines[plan + 1]);
+    }
+
+    [Fact]
     public void PackageContextAndDurationSurviveHistoryAndExport()
     {
         using var feed = new SignedFeed();

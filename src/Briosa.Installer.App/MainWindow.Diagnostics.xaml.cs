@@ -40,15 +40,7 @@ public partial class MainWindow
     {
         if (ActivityList.SelectedItem is not ActivityView row) return;
         var entry = row.Entry;
-        var guidance = entry.Outcome switch
-        {
-            "Succeeded" => "The operation completed.",
-            "Cancelled" => "The operation was cancelled. Review the current package inventory before choosing another action.",
-            _ when Enum.TryParse<ManagementError>(entry.Outcome, out var management) => ManagementException.MessageFor(management),
-            _ when Enum.TryParse<CatalogError>(entry.Outcome, out var catalog) => new CatalogFailure(catalog).Message,
-            _ when Enum.TryParse<ConfigurationError>(entry.Outcome, out var configuration) => new ConfigurationFailure(configuration).Message,
-            _ => "Review the relevant package or source in Settings. Export a support report if the issue continues.",
-        };
+        var guidance = row.Guidance;
         new DetailsDialog("Activity details", $"{row.Title}\n{row.Context}\n{row.Outcome}\n\n{guidance}\n\nLocal time: {row.Time}\nUTC: {entry.Time:u}\n" +
             $"Duration: {(entry.DurationMs is null ? "Not recorded" : entry.DurationMs + " ms")}\nOperation code: {entry.Operation}\nResult code: {entry.Outcome}")
         { Owner = this }.ShowDialog();

@@ -35,7 +35,8 @@ public sealed record SdkRegistrationPlan(SdkRegistrationTarget Target, string Be
 public enum SdkRegistrationResultCode { Succeeded, Cancelled, VendorFailed, VerificationFailed, OutcomeUnknown }
 public sealed record SdkRegistrationResult(SdkRegistrationResultCode Code, SdkReport? Report, string CheckpointPath)
 {
-    public string Message => Code switch
+    public string Message => MessageFor(Code);
+    public static string MessageFor(SdkRegistrationResultCode code) => code switch
     {
         SdkRegistrationResultCode.Succeeded => "SDK registration changed and verified. New SDK sessions will use this registration.",
         SdkRegistrationResultCode.Cancelled => "Administrator approval was cancelled. The registration command was not started.",

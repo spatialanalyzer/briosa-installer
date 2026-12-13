@@ -161,7 +161,8 @@ public sealed class PackageStore
                 // still surface the damaged receipt and removal by known ID stays available.
             }
         }
-        return result.OrderBy(p => p.Target, StringComparer.Ordinal).ThenBy(p => p.Version, StringComparer.Ordinal).ToList();
+        return result.OrderBy(p => p.Target, StringComparer.Ordinal)
+            .ThenBy(p => p.Version, Comparer<string>.Create(ReleaseVersion.Compare)).ToList();
     }
     public async Task VerifyAsync(string id, CancellationToken token = default)
     {

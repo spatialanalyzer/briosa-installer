@@ -116,10 +116,11 @@ public static class CliApplication
         catalog preview --component server|installer --id <package-id> [--config <file>]
 
         packages list|verify|recover|register|remove|install|repair [--store <directory>]
-        sdk plan --installation <SA-directory>
-        sdk use --installation <SA-directory> --review-sha256 <reviewed-plan-hash> --yes
                  [--id <package-id>] [--component server|installer] [--config <file>]
                  [--catalog-sha256 <reviewed-catalog-digest>] [--yes]
+
+        sdk plan --installation <SA-directory>
+        sdk use --installation <SA-directory> --review-sha256 <reviewed-plan-hash> --yes
         credentials set|remove --component server|installer [--config <file>]
                     [--mode bearer|basic|windows|anonymous] [--username <name>]
         trust import|clear --component server|installer [--config <file>]
