@@ -195,6 +195,69 @@ public sealed class InstallationRegistrationTests
         Assert.Equal(existing.Id, Assert.Single(registry.Items.Values).PackageId);
     }
 
+    [Fact]
+    public async Task ManagedServerMustMatchTheArtifactBeforeCommit()
+    {
+        using var feed = new SignedFeed();
+        var original = feed.AddServer("0.4.1");
+        var custom = original with { Id = "custom-server" };
+        feed.Replace(original, custom);
+        feed.Publish();
+        var registry = new MemoryRegistry();
+        var store = new PackageStore(feed.StorePath, installationRegistry: registry);
+
+        var failure = await Assert.ThrowsAsync<ManagementException>(() =>
+            store.InstallAsync(feed.Settings, CatalogComponent.Server, custom.Id, feed.Hash));
+        Assert.Equal(ManagementError.InvalidManifest, failure.Code);
+        Assert.Empty(Directory.EnumerateFileSystemEntries(Path.Combine(feed.StorePath, "products")));
+        Assert.Empty(registry.Items);
+        store.RegisterInstallations();
+        store.Recover();
+    }
+
+    [Theory]
+    [InlineData("missing")]
+    [InlineData("malformed")]
+    [InlineData("incomplete")]
+    public async Task DamagedReceiptIsIsolatedAndRequiresReviewedReinstallation(string damage)
+    {
+        using var feed = new SignedFeed();
+        var broken = feed.AddServer("0.2.0");
+        var healthy = feed.AddServer("0.3.0", extraEntry: "Briosa.ControlCenter.exe");
+        var installer = feed.AddInstaller("0.4.1");
+        feed.Publish();
+        var registry = new MemoryRegistry();
+        var store = new PackageStore(feed.StorePath, installationRegistry: registry);
+        foreach (var item in new[] { broken, healthy, installer })
+            await store.InstallAsync(feed.Settings, item.Component, item.Id, feed.Hash);
+        await store.ActivateInstallerAsync(installer.Id);
+
+        var path = Path.Combine(feed.StorePath, "products", broken.Id, "receipt.json");
+        if (damage == "missing") File.Delete(path);
+        else File.WriteAllText(path, damage == "malformed" ? "{" : "{}");
+
+        await store.VerifyAsync(healthy.Id);
+        Assert.Equal(2, store.List().Count);
+        Assert.True(File.Exists(await store.ResolveControlCenterAsync(healthy.Id)));
+        Assert.True(File.Exists(await store.ResolveActiveInstallerAsync()));
+        await store.InstallAsync(feed.Settings, healthy.Component, healthy.Id, feed.Hash, repair: true);
+        store.Recover();
+        store.RegisterInstallations();
+        Assert.Equal(healthy.Id, Assert.Single(registry.Items.Values).PackageId);
+        Assert.Equal(ManagementError.InvalidManifest,
+            (await Assert.ThrowsAsync<ManagementException>(() => store.VerifyAsync(broken.Id))).Code);
+        Assert.Equal(ManagementError.InvalidManifest, (await Assert.ThrowsAsync<ManagementException>(() =>
+            store.InstallAsync(feed.Settings, broken.Component, broken.Id, feed.Hash, repair: true))).Code);
+        var config = Path.Combine(feed.Root, "settings.json");
+        File.WriteAllText(config, SettingsCodec.Serialize(feed.Settings));
+        Assert.Equal(0, await Cli.ManagementCommands.RunAsync(
+            ["packages", "remove", "--config", config, "--store", store.Root, "--id", broken.Id, "--yes"],
+            TextWriter.Null, TextWriter.Null, installationRegistry: registry));
+        await store.InstallAsync(feed.Settings, broken.Component, broken.Id, feed.Hash);
+        await store.VerifyAsync(broken.Id);
+        Assert.Equal(2, registry.Items.Count);
+    }
+
     private sealed class MemoryRegistry : IInstallationRegistry
     {
         internal Dictionary<string, InstallationRegistration> Items { get; } = [];

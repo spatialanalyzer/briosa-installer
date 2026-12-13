@@ -5,7 +5,21 @@ using System.Text.Json;
 namespace Briosa.Installer.Core;
 
 public sealed record PackageReceipt(int SchemaVersion, CatalogPackage Package, string CatalogSha256,
-    PublisherProof Publisher, DateTimeOffset InstalledAt, Dictionary<string, string> Files);
+    PublisherProof Publisher, DateTimeOffset InstalledAt, Dictionary<string, string> Files)
+{
+    public void RequireSameArtifact(CatalogPackage candidate, PublisherProof publisher)
+    {
+        // A newly signed catalog can move files within the publisher's mirror.
+        // Keep all other metadata, including the optional provenance, in the comparison.
+        static CatalogPackage Identity(CatalogPackage package) => package with
+        {
+            Artifact = package.Artifact with { Path = "" },
+            Provenance = package.Provenance is null ? null : package.Provenance with { Path = "" }
+        };
+        if (Publisher.Fingerprint != publisher.Fingerprint || Identity(Package) != Identity(candidate))
+            throw new ManagementException(ManagementError.IntegrityFailure);
+    }
+}
 public sealed record InstalledPackage(PackageReceipt Receipt, string Directory)
 {
     public string Id => Receipt.Package.Id;
@@ -54,43 +68,100 @@ public sealed class PackageStore
         try { return new FileStream(Path.Combine(Root, "store.lock"), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None); }
         catch (IOException) { throw new ManagementException(ManagementError.StoreBusy); }
     }
-    public IReadOnlyList<InstalledPackage> List()
+    private bool HasProducts()
     {
-        SafeFiles.NoLinks(Root);
-        if (!Directory.Exists(Products)) return [];
+        SafeFiles.NoLinks(Products);
+        if (!Directory.Exists(Products)) return false;
         if (IsMachineStore && OperatingSystem.IsWindows())
         {
             foreach (var folder in new[] { Path.GetDirectoryName(Root)!, Root, Products })
                 WindowsStoreProtection.Validate(new DirectoryInfo(folder).GetAccessControl());
         }
+        return true;
+    }
+    private string? FindDirectory(string id)
+    {
+        _ = Product(id);
+        if (!HasProducts()) return null;
+        // Preserve the actual directory spelling, even for case-sensitive test stores.
+        var matches = Directory.EnumerateDirectories(Products)
+            .Where(path => string.Equals(Path.GetFileName(path), id, StringComparison.OrdinalIgnoreCase))
+            .Take(2).ToArray();
+        if (matches.Length > 1) throw new ManagementException(ManagementError.InvalidManifest);
+        return matches.SingleOrDefault();
+    }
+    private InstalledPackage ReadPackage(string directory)
+    {
+        var path = Path.Combine(directory, "receipt.json");
+        SafeFiles.NoLinks(directory);
+        if (IsMachineStore && OperatingSystem.IsWindows()) WindowsStoreProtection.ValidateTree(directory);
+        PackageReceipt receipt;
+        try
+        {
+            SafeFiles.NoLinks(path);
+            receipt = InstallerJson.Read<PackageReceipt>(path, 8 * 1024 * 1024);
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException or
+            ManagementException { Code: ManagementError.InvalidInput or ManagementError.LimitExceeded })
+        { throw new ManagementException(ManagementError.InvalidManifest); }
+        static bool IsDigest(string? digest) => digest is { Length: 64 } && digest.All(char.IsAsciiHexDigit);
+        static bool IsArtifact(ArtifactReference? file) =>
+            file is { Size: > 0 } && IsDigest(file.Sha256) && ReleaseCatalogCodec.IsSafeReference(file.Path);
+        var package = receipt.Package;
+        if (receipt.SchemaVersion != 1 || package is null || package.Id != Path.GetFileName(directory) ||
+            !ReleaseCatalogCodec.IsValidVersion(package.Version) || package.RuntimeIdentifier != "win-x64" ||
+            !IsArtifact(package.Artifact) || (package.Provenance is not null && !IsArtifact(package.Provenance)) ||
+            (package.Component == CatalogComponent.Server && (package.Provenance is null || package.SpatialAnalyzerTarget is null)) ||
+            (package.Component == CatalogComponent.Installer && package.SpatialAnalyzerTarget is not null) ||
+            !IsDigest(receipt.Publisher?.Fingerprint) || !IsDigest(receipt.CatalogSha256) ||
+            receipt.Files is null || !receipt.Files.ContainsKey("manifest.json") ||
+            receipt.Files.Any(file => !IsDigest(file.Value)) ||
+            (package.Component == CatalogComponent.Server &&
+                (!receipt.Files.ContainsKey("Briosa.Server.exe") || !receipt.Files.ContainsKey("Briosa.Worker.exe"))) ||
+            (package.Component == CatalogComponent.Installer &&
+                (!receipt.Files.ContainsKey("Briosa.Installer.exe") || !receipt.Files.ContainsKey("Briosa.Installer.Cli.exe") ||
+                 !receipt.Files.ContainsKey("Briosa.Launcher.exe"))))
+            throw new ManagementException(ManagementError.InvalidManifest);
+        _ = ReleaseCatalogCodec.ManagedArtifactName(package);
+        return new(receipt, directory);
+    }
+    internal InstalledPackage GetPackage(string id) =>
+        ReadPackage(FindDirectory(id) ?? throw new ManagementException(ManagementError.PackageNotFound));
+    private InstalledPackage GetInstaller(string id)
+    {
+        var package = GetPackage(id);
+        return package.Receipt.Package.Component == CatalogComponent.Installer ? package
+            : throw new ManagementException(ManagementError.PackageNotFound);
+    }
+    public IReadOnlyList<InstalledPackage> List()
+    {
+        if (!HasProducts()) return [];
         var result = new List<InstalledPackage>();
         foreach (var directory in Directory.EnumerateDirectories(Products))
         {
-            SafeFiles.NoLinks(directory);
-            if (IsMachineStore && OperatingSystem.IsWindows()) WindowsStoreProtection.ValidateTree(directory);
-            var receipt = InstallerJson.Read<PackageReceipt>(Path.Combine(directory, "receipt.json"), 8 * 1024 * 1024);
-            if (receipt.SchemaVersion != 1 || receipt.Package is null || receipt.Package.Id != Path.GetFileName(directory) ||
-                receipt.Package.Artifact is null || receipt.Files is null || receipt.Files.Count == 0 ||
-                receipt.Publisher is null || receipt.Publisher.Fingerprint is not { Length: 64 })
-                throw new ManagementException(ManagementError.InvalidManifest);
-            result.Add(new(receipt, directory));
+            try { result.Add(ReadPackage(directory)); }
+            catch (ManagementException error) when (error.Code == ManagementError.InvalidManifest)
+            {
+                // Inventory cannot establish this product's identity. Direct operations
+                // still surface the damaged receipt and removal by known ID stays available.
+            }
         }
         return result.OrderBy(p => p.Target, StringComparer.Ordinal).ThenBy(p => p.Version, StringComparer.Ordinal).ToList();
     }
     public async Task VerifyAsync(string id, CancellationToken token = default)
     {
         using var held = ReadLock();
-        await VerifyUnlockedAsync(id, token).ConfigureAwait(false);
+        await VerifyUnlockedAsync(GetPackage(id), token).ConfigureAwait(false);
     }
 
     public async Task<string> ResolveControlCenterAsync(string id, CancellationToken token = default)
     {
         using var held = ReadLock();
         RequireRecovered();
-        var product = List().SingleOrDefault(p => p.Id == id) ?? throw new ManagementException(ManagementError.PackageNotFound);
+        var product = GetPackage(id);
         if (!product.HasControlCenter) throw new ManagementException(ManagementError.InvalidInput);
         EnterprisePolicy.Load()?.ValidateInstalled(product.Receipt.Publisher.Fingerprint, Root);
-        await VerifyUnlockedAsync(id, token).ConfigureAwait(false);
+        await VerifyUnlockedAsync(product, token).ConfigureAwait(false);
         return SafeFiles.Child(product.Directory, "payload/Briosa.ControlCenter.exe");
     }
     private IDisposable ReadLock()
@@ -101,9 +172,8 @@ public sealed class PackageStore
         catch (DirectoryNotFoundException) { throw new ManagementException(ManagementError.PackageNotFound); }
         catch (IOException) { throw new ManagementException(ManagementError.StoreBusy); }
     }
-    private async Task VerifyUnlockedAsync(string id, CancellationToken token)
+    private static async Task VerifyUnlockedAsync(InstalledPackage product, CancellationToken token)
     {
-        var product = List().SingleOrDefault(p => p.Id == id) ?? throw new ManagementException(ManagementError.PackageNotFound);
         var payload = Path.Combine(product.Directory, "payload");
         var actual = SafeFiles.Files(payload).Select(p => Path.GetRelativePath(payload, p).Replace('\\', '/')).ToHashSet(StringComparer.OrdinalIgnoreCase);
         if (!actual.SetEquals(product.Receipt.Files.Keys)) throw new ManagementException(ManagementError.IntegrityFailure);
@@ -123,8 +193,7 @@ public sealed class PackageStore
         EnterprisePolicy.Load()?.Validate(source, Root);
         using var held = Lock();
         RequireRecovered();
-        var destination = Product(id);
-        var existing = List().SingleOrDefault(p => p.Id == id);
+        var existing = FindDirectory(id) is { } directory ? ReadPackage(directory) : null;
         if (!repair && existing is not null) throw new ManagementException(ManagementError.AlreadyInstalled);
         if (repair && existing is null) throw new ManagementException(ManagementError.PackageNotFound);
         progress?.Report(new("Verifying catalog"));
@@ -145,9 +214,12 @@ public sealed class PackageStore
         var catalog = ((CatalogResult<CatalogSnapshot>.Success)read).Value;
         if (catalog.Publisher is null) throw new ManagementException(ManagementError.UntrustedPublisher);
         if (catalog.ContentSha256 != expectedCatalogHash) throw new ManagementException(ManagementError.InvalidInput);
-        var package = catalog.Packages.SingleOrDefault(p => p.Id == id) ?? throw new ManagementException(ManagementError.PackageNotFound);
-        if (existing is not null && (existing.Receipt.Package != package || existing.Receipt.Publisher.Fingerprint != catalog.Publisher.Fingerprint))
-            throw new ManagementException(ManagementError.IntegrityFailure);
+        var package = catalog.Packages.SingleOrDefault(p => string.Equals(p.Id, id, StringComparison.OrdinalIgnoreCase))
+            ?? throw new ManagementException(ManagementError.PackageNotFound);
+        existing?.Receipt.RequireSameArtifact(package, catalog.Publisher);
+        _ = ReleaseCatalogCodec.ManagedArtifactName(package);
+        id = package.Id;
+        var destination = Product(id);
         var historyPath = Path.Combine(Root, "catalog-history.json");
         var history = File.Exists(historyPath) ? InstallerJson.Read<Dictionary<string, long>>(historyPath) : [];
         var historyKey = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(source.Catalog + "\n" + catalog.Publisher.Fingerprint)));
@@ -228,10 +300,11 @@ public sealed class PackageStore
         EnterprisePolicy.Load()?.ValidateScope(Root);
         using var held = Lock();
         RequireRecovered();
-        var destination = Product(id);
-        if (!Directory.Exists(destination)) throw new ManagementException(ManagementError.PackageNotFound);
+        var destination = FindDirectory(id) ?? throw new ManagementException(ManagementError.PackageNotFound);
+        id = Path.GetFileName(destination);
         var activePath = Path.Combine(Root, "active-installer.json");
-        if (File.Exists(activePath) && InstallerJson.Read<ActiveInstaller>(activePath).Id == id) throw new ManagementException(ManagementError.InUse);
+        if (File.Exists(activePath) && string.Equals(InstallerJson.Read<ActiveInstaller>(activePath).Id, id, StringComparison.OrdinalIgnoreCase))
+            throw new ManagementException(ManagementError.InUse);
         var transaction = SafeFiles.Child(Transactions, Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(transaction);
         InstallerJson.Write(Path.Combine(transaction, "journal.json"), new RecoveryJournal(id, "remove"));
@@ -299,11 +372,11 @@ public sealed class PackageStore
     {
         using var held = Lock();
         RequireRecovered();
-        var package = List().SingleOrDefault(p => p.Id == id) ?? throw new ManagementException(ManagementError.PackageNotFound);
+        var package = GetPackage(id);
         if (package.Receipt.Package.Component != CatalogComponent.Installer) throw new ManagementException(ManagementError.InvalidInput);
         EnterprisePolicy.Load()?.ValidateInstalled(package.Receipt.Publisher.Fingerprint, Root);
-        await VerifyUnlockedAsync(id, token).ConfigureAwait(false);
-        InstallerJson.Write(Path.Combine(Root, "active-installer.json"), new ActiveInstaller(1, id));
+        await VerifyUnlockedAsync(package, token).ConfigureAwait(false);
+        InstallerJson.Write(Path.Combine(Root, "active-installer.json"), new ActiveInstaller(1, package.Id));
         if (IsMachineStore && OperatingSystem.IsWindows()) WindowsStoreProtection.SealFile(Path.Combine(Root, "active-installer.json"));
     }
     // A completed conventional setup may supersede an older selection. Newer
@@ -321,8 +394,7 @@ public sealed class PackageStore
         if (!File.Exists(pointer)) return false;
         var selected = InstallerJson.Read<ActiveInstaller>(pointer);
         if (selected.SchemaVersion != 1) throw new ManagementException(ManagementError.InvalidManifest);
-        var package = List().SingleOrDefault(p => p.Id == selected.Id && p.Receipt.Package.Component == CatalogComponent.Installer)
-            ?? throw new ManagementException(ManagementError.PackageNotFound);
+        var package = GetInstaller(selected.Id);
         EnterprisePolicy.Load()?.ValidateInstalled(package.Receipt.Publisher.Fingerprint, Root);
         if (ReleaseVersion.Compare(package.Version, version) >= 0) return false;
         File.Delete(pointer);
@@ -338,8 +410,7 @@ public sealed class PackageStore
         using var held = ReadLock();
         var active = InstallerJson.Read<ActiveInstaller>(pointer);
         if (active.SchemaVersion != 1) throw new ManagementException(ManagementError.InvalidManifest);
-        return List().SingleOrDefault(p => p.Id == active.Id && p.Receipt.Package.Component == CatalogComponent.Installer)
-            ?? throw new ManagementException(ManagementError.PackageNotFound);
+        return GetInstaller(active.Id);
     }
     public async Task<string?> ResolveActiveInstallerAsync(CancellationToken token = default)
     {
@@ -349,10 +420,9 @@ public sealed class PackageStore
         using var held = ReadLock();
         var active = InstallerJson.Read<ActiveInstaller>(pointer);
         if (active.SchemaVersion != 1) throw new ManagementException(ManagementError.InvalidManifest);
-        var product = List().SingleOrDefault(p => p.Id == active.Id && p.Receipt.Package.Component == CatalogComponent.Installer)
-            ?? throw new ManagementException(ManagementError.PackageNotFound);
+        var product = GetInstaller(active.Id);
         EnterprisePolicy.Load()?.ValidateInstalled(product.Receipt.Publisher.Fingerprint, Root);
-        await VerifyUnlockedAsync(active.Id, token).ConfigureAwait(false);
+        await VerifyUnlockedAsync(product, token).ConfigureAwait(false);
         return SafeFiles.Child(product.Directory, "payload/Briosa.Installer.exe");
     }
     public sealed record ActiveInstaller(int SchemaVersion, string Id);

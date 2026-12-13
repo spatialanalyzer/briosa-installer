@@ -10,6 +10,86 @@ namespace Briosa.Installer.Tests;
 public sealed class PackageManagementTests
 {
     [Fact]
+    public async Task SelectedInstallerCannotBeRemovedThroughAnotherSpelling()
+    {
+        using var feed = new SignedFeed();
+        var older = feed.AddInstaller("0.4.0");
+        var selected = feed.AddInstaller("0.4.1");
+        feed.Publish();
+        var store = new PackageStore(feed.StorePath);
+        foreach (var item in new[] { older, selected })
+            await store.InstallAsync(feed.Settings, CatalogComponent.Installer, item.Id, feed.Hash);
+        await store.ActivateInstallerAsync(selected.Id);
+        var config = Path.Combine(feed.Root, "settings.json");
+        File.WriteAllText(config, SettingsCodec.Serialize(feed.Settings));
+        var upper = selected.Id.ToUpperInvariant();
+        foreach (var id in new[] { selected.Id, upper, "B" + selected.Id[1..] })
+        {
+            var result = await Cli.ManagementCommands.RunAsync(
+                ["packages", "remove", "--config", config, "--store", store.Root, "--id", id, "--yes"],
+                TextWriter.Null, TextWriter.Null);
+            Assert.Equal(6, result);
+            Assert.Equal(ManagementError.InUse, Assert.Throws<ManagementException>(() => store.Remove(id)).Code);
+            Assert.Equal(selected.Id, store.ReadInstallerSelection()?.Id);
+            Assert.True(File.Exists(await store.ResolveActiveInstallerAsync()));
+        }
+        Assert.Equal(2, store.List().Count);
+        await store.VerifyAsync(upper);
+        await store.ActivateInstallerAsync(upper);
+        Assert.Equal(selected.Id, InstallerJson.Read<PackageStore.ActiveInstaller>(
+            Path.Combine(store.Root, "active-installer.json")).Id);
+    }
+
+    [Theory]
+    [InlineData(CatalogComponent.Server)]
+    [InlineData(CatalogComponent.Installer)]
+    public async Task RepairAcceptsOnlyAMoveWithinTheSameSignedPackageIdentity(CatalogComponent component)
+    {
+        using var feed = new SignedFeed();
+        var original = component == CatalogComponent.Server ? feed.AddServer("0.4.1") : feed.AddInstaller("0.4.1");
+        feed.Publish();
+        var store = new PackageStore(feed.StorePath);
+        var installed = await store.InstallAsync(feed.Settings, component, original.Id, feed.Hash);
+        var moved = feed.Relocate(original);
+        feed.Publish();
+        var repaired = await store.InstallAsync(feed.Settings, component, original.Id, feed.Hash, repair: true);
+        Assert.Equal(moved, repaired.Receipt.Package);
+        Assert.Equal(installed.Directory, repaired.Directory);
+        var publisher = installed.Receipt.Publisher;
+        installed.Receipt.RequireSameArtifact(moved, publisher);
+        Assert.Equal(ManagementError.IntegrityFailure, Assert.Throws<ManagementException>(() =>
+            installed.Receipt.RequireSameArtifact(moved, publisher with { Fingerprint = new string('3', 64) })).Code);
+        foreach (var different in new[]
+        {
+            moved with { Id = "another-id" },
+            moved with { Version = "0.4.2" },
+            moved with { Component = component == CatalogComponent.Server ? CatalogComponent.Installer : CatalogComponent.Server },
+            moved with { RuntimeIdentifier = "win-arm64" },
+            moved with { SpatialAnalyzerTarget = "2099.2.0101.1" },
+            moved with { Provenance = null },
+        })
+            Assert.Equal(ManagementError.IntegrityFailure, Assert.Throws<ManagementException>(() =>
+                installed.Receipt.RequireSameArtifact(different, publisher)).Code);
+        await store.VerifyAsync(original.Id.ToUpperInvariant());
+        foreach (var changed in new[]
+        {
+            moved with { Artifact = moved.Artifact with { Size = moved.Artifact.Size + 1 } },
+            moved with { Artifact = moved.Artifact with { Sha256 = new string('1', 64) } },
+            moved with { Provenance = moved.Provenance! with { Size = moved.Provenance!.Size + 1 } },
+            moved with { Provenance = moved.Provenance! with { Sha256 = new string('2', 64) } },
+        })
+        {
+            feed.Replace(moved, changed);
+            feed.Publish();
+            var refused = await Assert.ThrowsAsync<ManagementException>(() =>
+                store.InstallAsync(feed.Settings, component, moved.Id, feed.Hash, repair: true));
+            Assert.Equal(ManagementError.IntegrityFailure, refused.Code);
+            feed.Replace(changed, moved);
+            await store.VerifyAsync(original.Id);
+        }
+    }
+
+    [Fact]
     public async Task ControlCenterRequiresTheVerifiedServerPayload()
     {
         using var fixture = new SignedFeed();

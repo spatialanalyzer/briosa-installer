@@ -326,6 +326,17 @@ internal static partial class Program
         releases.SelectedItem = releases.Items.OfType<InstallerRelease>().Single(p => p.Package.Id == older.Id);
         Click(window, "UseReleaseButton"); Ready(window);
         Require(store.ResolveActiveInstallerAsync().GetAwaiter().GetResult()!.Contains(older.Id, StringComparison.Ordinal), "Explicit rollback was not selected.");
+        // The publisher moved the same files. Reuse must select the verified
+        // installed version, even though its receipt has the previous paths.
+        feed.Relocate(installer);
+        feed.Publish();
+        Click(window, "CheckUpdatesButton"); PumpUntil(() => Find<Button>(window, "CheckUpdatesButton").IsEnabled);
+        releases.SelectedItem = releases.Items.OfType<InstallerRelease>().Single(p => p.Package.Id == installer.Id);
+        Click(window, "UseReleaseButton"); Ready(window);
+        Require(store.ReadInstallerSelection()?.Id == installer.Id, "A catalog path change prevented reuse of the verified installer.");
+        releases.SelectedItem = releases.Items.OfType<InstallerRelease>().Single(p => p.Package.Id == older.Id);
+        Click(window, "UseReleaseButton"); Ready(window);
+        Require(store.ReadInstallerSelection()?.Id == older.Id, "Rollback after installer reuse failed.");
         downloaded.SelectedItem = downloaded.Items.OfType<DownloadedInstaller>().Single(p => p.Package.Id == installer.Id);
         Click(window, "RemoveInstallerButton"); Ready(window);
         Require(store.List().Count == 2, "Removing an inactive installer affected server inventory.");

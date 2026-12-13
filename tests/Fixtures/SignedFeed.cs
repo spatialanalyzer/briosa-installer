@@ -58,6 +58,27 @@ internal sealed class SignedFeed : IDisposable
         var package = new CatalogPackage(name, CatalogComponent.Installer, version, "win-x64", null, Reference(zipPath), Reference(provenance));
         packages.Add(package); return package;
     }
+    public void Replace(CatalogPackage original, CatalogPackage replacement) =>
+        packages[packages.IndexOf(original)] = replacement;
+
+    public CatalogPackage Relocate(CatalogPackage package)
+    {
+        Directory.CreateDirectory(Path.Combine(FeedPath, "archive"));
+        ArtifactReference CopyToArchive(ArtifactReference reference)
+        {
+            var path = "archive/" + reference.Path;
+            File.Copy(Path.Combine(FeedPath, reference.Path), Path.Combine(FeedPath, path));
+            return reference with { Path = path };
+        }
+        var relocated = package with
+        {
+            Artifact = CopyToArchive(package.Artifact),
+            Provenance = package.Provenance is null ? null : CopyToArchive(package.Provenance)
+        };
+        Replace(package, relocated);
+        return relocated;
+    }
+
     public void Publish(long? issued = null)
     {
         var rows = packages.Select(p =>
