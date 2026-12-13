@@ -42,7 +42,10 @@ public static class PackageArchive
             }
         }
         Directory.CreateDirectory(destination);
-        var hashes = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        // Server discovery reads canonical receipt keys after JSON deserialization.
+        // Keep the installer archive's existing case-insensitive file matching.
+        var hashes = new Dictionary<string, string>(package.Component == CatalogComponent.Server
+            ? StringComparer.Ordinal : StringComparer.OrdinalIgnoreCase);
         foreach (var entry in zip.Entries)
         {
             token.ThrowIfCancellationRequested();

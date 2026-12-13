@@ -90,6 +90,83 @@ public sealed class PackageManagementTests
     }
 
     [Fact]
+    public async Task InstallerReceiptPreservesExecutableAndDirectorySpellingAcrossCaseOnlyCatalogChanges()
+    {
+        using var feed = new SignedFeed();
+        var installer = feed.AddInstaller("0.4.1", executable: "briosa.installer.exe");
+        feed.Publish();
+        var store = new PackageStore(feed.StorePath);
+        var installed = await store.InstallAsync(feed.Settings, installer.Component, installer.Id, feed.Hash);
+        await store.VerifyAsync(installer.Id);
+        await store.ActivateInstallerAsync(installer.Id);
+        Assert.True(File.Exists(await store.ResolveActiveInstallerAsync()));
+
+        var renamed = installer with { Id = installer.Id.ToUpperInvariant() };
+        feed.Replace(installer, renamed);
+        feed.Publish();
+        installed.Receipt.RequireSameArtifact(renamed, installed.Receipt.Publisher);
+        var repaired = await store.InstallAsync(feed.Settings, renamed.Component, renamed.Id, feed.Hash, repair: true);
+        Assert.Equal(installed.Directory, repaired.Directory);
+        Assert.Single(store.List());
+        Assert.True(File.Exists(await store.ResolveActiveInstallerAsync()));
+        Assert.Equal(ManagementError.InUse, Assert.Throws<ManagementException>(() => store.Remove(renamed.Id)).Code);
+    }
+
+    [Theory]
+    [InlineData(CatalogComponent.Server)]
+    [InlineData(CatalogComponent.Installer)]
+    public async Task RepairRejectsIdenticalBytesSignedByAnotherApprovedPublisher(CatalogComponent component)
+    {
+        using var feed = new SignedFeed();
+        using var other = new SignedFeed();
+        var original = component == CatalogComponent.Server ? feed.AddServer("0.4.1") : feed.AddInstaller("0.4.1");
+        feed.Publish();
+        var store = new PackageStore(feed.StorePath);
+        var installed = await store.InstallAsync(feed.Settings, component, original.Id, feed.Hash);
+        var receipt = Path.Combine(installed.Directory, "receipt.json");
+        var before = File.ReadAllBytes(receipt);
+        feed.Relocate(original);
+        feed.Publish(publisher: other);
+        var settings = feed.Settings with { ServerPublisherKey = other.PublicKey };
+        var failure = await Assert.ThrowsAsync<ManagementException>(() =>
+            store.InstallAsync(settings, component, original.Id, feed.Hash, repair: true));
+        Assert.Equal(ManagementError.IntegrityFailure, failure.Code);
+        Assert.Equal(before, File.ReadAllBytes(receipt));
+        await store.VerifyAsync(installed.Id);
+    }
+
+    [Fact]
+    public async Task InstallerActivationVerifiesTheReviewedPublisherAfterAReplacement()
+    {
+        using var feed = new SignedFeed();
+        using var replacement = new SignedFeed();
+        var current = feed.AddInstaller("0.4.0");
+        var next = feed.AddInstaller("0.4.1");
+        feed.Publish();
+        var store = new PackageStore(feed.StorePath);
+        await store.InstallAsync(feed.Settings, current.Component, current.Id, feed.Hash);
+        await store.ActivateInstallerAsync(current.Id);
+        var reviewed = await store.InstallAsync(feed.Settings, next.Component, next.Id, feed.Hash);
+        var relocated = feed.Relocate(next);
+        feed.Publish(publisher: replacement);
+        var second = new PackageStore(feed.StorePath);
+        second.Remove(next.Id);
+        var installed = await second.InstallAsync(feed.Settings with { ServerPublisherKey = replacement.PublicKey },
+            next.Component, next.Id, feed.Hash);
+        var receipt = Path.Combine(installed.Directory, "receipt.json");
+        var saved = File.ReadAllBytes(receipt);
+
+        var error = await Assert.ThrowsAsync<ManagementException>(() =>
+            store.ActivateInstallerAsync(relocated, reviewed.Receipt.Publisher));
+
+        Assert.Equal(ManagementError.IntegrityFailure, error.Code);
+        Assert.Equal(current.Id, store.ReadInstallerSelection()?.Id);
+        Assert.Equal(saved, File.ReadAllBytes(receipt));
+        await store.ActivateInstallerAsync(relocated, installed.Receipt.Publisher);
+        Assert.Equal(next.Id, store.ReadInstallerSelection()?.Id);
+    }
+
+    [Fact]
     public async Task ControlCenterRequiresTheVerifiedServerPayload()
     {
         using var fixture = new SignedFeed();

@@ -108,10 +108,8 @@ public partial class MainWindow
                 if (existing is null)
                     await packageStore.InstallAsync(captured.Settings!, CatalogComponent.Installer, package.Id, catalog.ContentSha256,
                         progress: progress, token: token, configurationStillMatches: () => store.Load(paths) is Outcome<SettingsSnapshot>.Success saved && saved.Value == captured);
-                else
-                    existing.Receipt.RequireSameArtifact(package, catalog.Publisher);
                 if (store.Load(paths) is not Outcome<SettingsSnapshot>.Success current || current.Value != captured) throw new ManagementException(ManagementError.InvalidInput);
-                await packageStore.ActivateInstallerAsync(package.Id, token);
+                await packageStore.ActivateInstallerAsync(package, catalog.Publisher, token);
                 if (bootstrapPath is not null) await BootstrapUpdater.RefreshAsync(packageStore, package.Id, bootstrapPath, token);
             }, true, package)) PrepareRestart(package.Version);
         }

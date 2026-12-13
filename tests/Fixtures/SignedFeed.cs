@@ -19,7 +19,7 @@ internal sealed class SignedFeed : IDisposable
     public SignedFeed() => Directory.CreateDirectory(FeedPath);
     public const string ServerTarget = "2099.1.0101.1";
     public CatalogPackage AddServer(string version, string? extraEntry = null, string? probeDirectory = null, byte[]? manifestOverride = null,
-        byte[]? provenanceOverride = null)
+        byte[]? provenanceOverride = null, string executable = "Briosa.Server.exe")
     {
         const string target = ServerTarget;
         var name = $"briosa-{version}-sa-{target}-win-x64";
@@ -31,7 +31,7 @@ internal sealed class SignedFeed : IDisposable
         using (var zip = ZipFile.Open(zipPath, ZipArchiveMode.Create))
         {
             using (var writer = zip.CreateEntry(name + "/manifest.json").Open()) writer.Write(manifest);
-            foreach (var file in new[] { "Briosa.Server.exe", "Briosa.Worker.exe" })
+            foreach (var file in new[] { executable, "Briosa.Worker.exe" })
             { using var writer = new StreamWriter(zip.CreateEntry(name + "/" + file).Open()); writer.Write("Inert test content; never executed."); }
             if (extraEntry is not null) { using var writer = new StreamWriter(zip.CreateEntry(name + "/" + extraEntry).Open()); writer.Write("Unsafe fixture"); }
             if (probeDirectory is not null)
@@ -43,7 +43,7 @@ internal sealed class SignedFeed : IDisposable
         return package;
     }
     private static ArtifactReference Reference(string path) => new(Path.GetFileName(path), new FileInfo(path).Length, Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(path))).ToLowerInvariant());
-    public CatalogPackage AddInstaller(string version)
+    public CatalogPackage AddInstaller(string version, string executable = "Briosa.Installer.exe")
     {
         var name = $"briosa-installer-{version}-win-x64";
         var manifest = JsonSerializer.SerializeToUtf8Bytes(new { schemaVersion = 1, component = "installer", artifactName = name, briosaVersion = version, runtimeIdentifier = "win-x64" }, InstallerJson.Options);
@@ -52,7 +52,7 @@ internal sealed class SignedFeed : IDisposable
         using (var zip = ZipFile.Open(zipPath, ZipArchiveMode.Create))
         {
             using (var writer = zip.CreateEntry(name + "/manifest.json").Open()) writer.Write(manifest);
-            foreach (var file in new[] { "Briosa.Installer.exe", "Briosa.Installer.Cli.exe", "Briosa.Launcher.exe" })
+            foreach (var file in new[] { executable, "Briosa.Installer.Cli.exe", "Briosa.Launcher.exe" })
             { using var writer = new StreamWriter(zip.CreateEntry(name + "/" + file).Open()); writer.Write("Inert installer fixture. Never executed."); }
         }
         var package = new CatalogPackage(name, CatalogComponent.Installer, version, "win-x64", null, Reference(zipPath), Reference(provenance));
@@ -79,7 +79,7 @@ internal sealed class SignedFeed : IDisposable
         return relocated;
     }
 
-    public void Publish(long? issued = null)
+    public void Publish(long? issued = null, SignedFeed? publisher = null)
     {
         var rows = packages.Select(p =>
         {
@@ -93,7 +93,7 @@ internal sealed class SignedFeed : IDisposable
         Hash = Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant();
         var time = issued ?? DateTimeOffset.UtcNow.AddMinutes(-1).ToUnixTimeSeconds();
         var expires = time + 7 * 86400;
-        var signature = key.SignData(PublisherTrust.SigningBytes(Hash, time, expires), HashAlgorithmName.SHA256, RSASignaturePadding.Pss);
+        var signature = (publisher ?? this).key.SignData(PublisherTrust.SigningBytes(Hash, time, expires), HashAlgorithmName.SHA256, RSASignaturePadding.Pss);
         InstallerJson.Write(CatalogPath + ".signature.json", new CatalogSignature(1, PublisherTrust.Algorithm, Hash, time, expires, Convert.ToBase64String(signature)));
     }
     public void Dispose()
