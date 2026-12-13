@@ -49,8 +49,13 @@ public static class WindowsStoreProtection
         var acl = new FileSecurity(); acl.SetOwner(Administrators); acl.SetAccessRuleProtection(true, false);
         foreach (var sid in new[] { Administrators, SystemAccount }) acl.AddAccessRule(new(sid, FileSystemRights.FullControl, AccessControlType.Allow));
         acl.AddAccessRule(new(Readers, FileSystemRights.ReadAndExecute, AccessControlType.Allow));
-        // Persisting this fixed owner can also report an invalid owner as InvalidOperationException.
-        try { new FileInfo(file).SetAccessControl(acl); }
+        PersistOwner(() => new FileInfo(file).SetAccessControl(acl));
+    }
+    private static void PersistOwner(Action apply)
+    {
+        // Windows can also report an invalid owner as InvalidOperationException.
+        // Limit the translation to persisting the fixed machine-store ACL.
+        try { apply(); }
         catch (Exception ex) when (ex is UnauthorizedAccessException or InvalidOperationException or IOException { HResult: InvalidOwner })
         {
             throw new ManagementException(ManagementError.AccessDenied);
@@ -60,7 +65,10 @@ public static class WindowsStoreProtection
     {
         foreach (var file in SafeFiles.Files(root)) SealFile(file);
         foreach (var directory in Directory.EnumerateDirectories(root, "*", SearchOption.AllDirectories).Prepend(root))
-            new DirectoryInfo(directory).SetAccessControl(DirectoryAcl());
+        {
+            var acl = DirectoryAcl();
+            PersistOwner(() => new DirectoryInfo(directory).SetAccessControl(acl));
+        }
     }
     public static void ValidateTree(string root)
     {

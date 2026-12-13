@@ -7,5 +7,6 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../Briosa.Installer.Core/Briosa.Installer.Core.csproj" />
+    <InternalsVisibleTo Include="Briosa.Installer.App.Smoke" />
   </ItemGroup>
 </Project>

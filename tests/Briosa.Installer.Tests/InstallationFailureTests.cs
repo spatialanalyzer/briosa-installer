@@ -7,7 +7,7 @@ namespace Briosa.Installer.Tests;
 public sealed class InstallationFailureTests
 {
     [Fact]
-    public async Task StandaloneBootstrapAtDriveRootCanRefreshAndManagedPayloadCannot()
+    public async Task StandaloneBootstrapCanRefreshAndManagedPayloadCannot()
     {
         if (!OperatingSystem.IsWindows()) return;
         using var feed = new SignedFeed();
@@ -26,41 +26,44 @@ public sealed class InstallationFailureTests
         var original = Path.Combine(folder, "Briosa.Launcher.exe");
         await File.WriteAllTextAsync(original, "inert");
 
-        // Map only this temporary distribution. Never write a fixture to a real volume root.
-        var drive = Enumerable.Range('D', 'Z' - 'D' + 1).Reverse().Select(c => (char)c + ":")
-            .First(letter => !Directory.GetLogicalDrives().Contains(letter + @"\", StringComparer.OrdinalIgnoreCase)
-                && Substitute(letter, folder));
-        try
-        {
-            var root = drive + @"\";
-            Assert.False(BootstrapUpdater.HasParentReceipt(root));
-            await BootstrapUpdater.RefreshAsync(store, installer.Id, Path.Combine(root, "Briosa.Launcher.exe"));
-            Assert.Equal(await File.ReadAllBytesAsync(Path.Combine(managed, "Briosa.Launcher.exe")),
-                await File.ReadAllBytesAsync(original));
-        }
-        finally { Assert.True(Substitute(drive, "/D")); }
-
-        static bool Substitute(string drive, string path)
-        {
-            var start = new System.Diagnostics.ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "subst.exe"))
-            {
-                UseShellExecute = false, CreateNoWindow = true, ArgumentList = { drive, path }
-            };
-            using var process = System.Diagnostics.Process.Start(start)!;
-            process.WaitForExit();
-            return process.ExitCode == 0;
-        }
+        await BootstrapUpdater.RefreshAsync(store, installer.Id, original);
+        Assert.Equal(await File.ReadAllBytesAsync(Path.Combine(managed, "Briosa.Launcher.exe")),
+            await File.ReadAllBytesAsync(original));
     }
 
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task LostDownloadIsReportedByInstallRepairAndCli(bool repair)
+    [InlineData(@"C:\")]
+    [InlineData(@"Z:\")]
+    [InlineData(@"\\server\share\")]
+    public void PortableRootHasNoParentReceipt(string root)
+    {
+        if (OperatingSystem.IsWindows()) Assert.False(BootstrapUpdater.HasParentReceipt(root));
+    }
+
+    private sealed class ResetBody() : MemoryStream([1])
+    {
+        public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default) =>
+            Position == 0 ? base.ReadAsync(buffer, cancellationToken) :
+                ValueTask.FromException<int>(new IOException("Read failed.",
+                    new System.Net.Sockets.SocketException((int)System.Net.Sockets.SocketError.ConnectionReset)));
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    public async Task LostDownloadIsReportedByInstallRepairAndCli(bool repair, bool resetDuringBody)
     {
         using var feed = new SignedFeed();
         var server = feed.AddServer("1.0.0");
         feed.Publish();
-        using var handler = new InterruptedDownload(feed);
+        using var handler = new InterruptedDownload(feed)
+        {
+            Download = () => resetDuringBody
+                ? new HttpResponseMessage(System.Net.HttpStatusCode.OK) { Content = new StreamContent(new ResetBody()) }
+                : throw new HttpRequestException("Connection refused.")
+        };
         var settings = feed.Settings with { ServerCatalog = "https://packages.example.test/catalog.json" };
         var store = new PackageStore(feed.StorePath, handler: handler);
         if (repair)
@@ -122,6 +125,33 @@ public sealed class InstallationFailureTests
     }
 
     [Fact]
+    public async Task DownloadDoesNotClassifyLocalIoAsSourceUnavailable()
+    {
+        using var feed = new SignedFeed();
+        var server = feed.AddServer("1.0.0");
+        using var handler = new InterruptedDownload(feed)
+        {
+            Download = () => new HttpResponseMessage(System.Net.HttpStatusCode.OK) { Content = new ByteArrayContent([1]) }
+        };
+        using var transport = new SourceTransport(new SourceSettings("https://packages.example.test/catalog.json"), handler: handler);
+        var failure = new IOException("Local progress output failed.");
+        var reported = await Assert.ThrowsAsync<IOException>(() =>
+            transport.DownloadAsync(server.Artifact, Path.Combine(feed.Root, "download.zip"), new FailingProgress(failure), default));
+        Assert.Same(failure, reported);
+        Assert.Equal(1, handler.Downloads);
+
+        // An existing local destination fails before any request.
+        await Assert.ThrowsAsync<IOException>(() =>
+            transport.DownloadAsync(server.Artifact, Path.Combine(feed.Root, "download.zip"), null, default));
+        Assert.Equal(1, handler.Downloads);
+    }
+
+    private sealed class FailingProgress(IOException failure) : IProgress<long>
+    {
+        public void Report(long value) => throw failure;
+    }
+
+    [Fact]
     public void ReadOnlyLockIsAccessDeniedAndContentionIsStillStoreBusy()
     {
         if (!OperatingSystem.IsWindows()) return;
@@ -159,5 +189,12 @@ public sealed class InstallationFailureTests
             else WindowsStoreProtection.EnsureDirectory(path);
         });
         Assert.Equal(ManagementError.AccessDenied, failure.Code);
+
+        if (!file)
+        {
+            Directory.CreateDirectory(path);
+            var directoryFailure = Assert.Throws<ManagementException>(() => WindowsStoreProtection.SealTree(path));
+            Assert.Equal(ManagementError.AccessDenied, directoryFailure.Code);
+        }
     }
 }

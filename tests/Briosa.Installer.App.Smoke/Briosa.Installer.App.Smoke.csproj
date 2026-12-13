@@ -6,6 +6,7 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../../src/Briosa.Installer.App/Briosa.Installer.App.csproj" />
+    <ProjectReference Include="../../src/Briosa.Launcher/Briosa.Launcher.csproj" />
   </ItemGroup>
   <ItemGroup>
     <None Include="../../examples/catalog.json" Link="Fixtures/catalog.json" CopyToOutputDirectory="PreserveNewest" />

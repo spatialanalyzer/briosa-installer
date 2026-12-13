@@ -90,9 +90,18 @@ public sealed class SourceTransport : IDisposable
             {
                 var buffer = new byte[81920];
                 long total = 0;
-                int count;
-                while ((count = await input.ReadAsync(buffer, token).ConfigureAwait(false)) > 0)
+                while (true)
                 {
+                    int count;
+                    try { count = await input.ReadAsync(buffer, token).ConfigureAwait(false); }
+                    catch (IOException) when (response is not null)
+                    {
+                        // A reset after headers can surface as a plain IOException.
+                        // Only reads from the HTTP response identify a lost connection.
+                        token.ThrowIfCancellationRequested();
+                        throw new ManagementException(ManagementError.SourceUnavailable);
+                    }
+                    if (count == 0) break;
                     total += count;
                     if (total > maximum) throw new ManagementException(ManagementError.LimitExceeded);
                     await output.WriteAsync(buffer.AsMemory(0, count), token).ConfigureAwait(false);

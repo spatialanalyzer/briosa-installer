@@ -353,6 +353,14 @@ internal static partial class Program
         Require(rows.Items.Count == 2 && rows.Items.OfType<ServerRow>().Count(r => r.Installed is not null) == 1, "Installer update leaked into server inventory.");
         downloaded.SelectedItem = downloaded.Items.OfType<DownloadedInstaller>().Single();
         var installerPayload = Path.Combine(store.List().Single(p => p.Id == installer.Id).Directory, "payload", "Briosa.Installer.exe");
+        var managedFolder = Path.GetDirectoryName(installerPayload)!;
+        var managed = Briosa.Launcher.Program.CreateStartInfo(
+            installerPayload, null, store.Root, managedFolder, Path.Combine(managedFolder, "Briosa.Launcher.exe"));
+        Require(!managed.ArgumentList.Contains("--bootstrap"), "Managed launchers must not offer a bootstrap update.");
+        var portable = Briosa.Launcher.Program.CreateStartInfo(
+            installerPayload, null, store.Root, @"Z:\", @"Z:\Briosa.Launcher.exe");
+        Require(portable.ArgumentList.SequenceEqual(["--store", store.Root, "--bootstrap", @"Z:\Briosa.Launcher.exe"]),
+            "A portable launcher at a drive root must offer its own bootstrap path.");
         Click(window, "RestartInstallerButton"); Ready(window);
         Require(replacement is { UseShellExecute: false } && replacement.FileName == installerPayload &&
             replacement.WorkingDirectory == Path.GetDirectoryName(installerPayload),
