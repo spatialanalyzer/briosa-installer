@@ -29,6 +29,7 @@ internal static partial class Program
             ExerciseSources(directory);
             ExercisePublicSourceChoice(directory);
             ExerciseAutomaticCatalogLoading();
+            ExerciseRepairFailures();
             ExerciseAppearance(directory, args);
             ExerciseSdkInstallationOverview();
             ExerciseSdkRegistrationChoices();
@@ -53,6 +54,51 @@ internal static partial class Program
         window.RaiseEvent(new RoutedEventArgs(FrameworkElement.LoadedEvent)); Ready(window);
         PumpUntil(() => Find<Button>(window, "CancelCatalogButton").Visibility != Visibility.Visible);
     }
+    private static void ExerciseRepairFailures()
+    {
+        using var feed = new SignedFeed();
+        var server = feed.AddServer("1.0.0");
+        feed.Publish();
+        var store = new PackageStore(feed.StorePath);
+        store.InstallAsync(feed.Settings, CatalogComponent.Server, server.Id, feed.Hash).GetAwaiter().GetResult();
+        var config = Path.Combine(feed.Root, "settings.json");
+        var settings = new InstallerSettings("https://mirror.example.test/catalog.json");
+        File.WriteAllText(config, SettingsCodec.Serialize(settings));
+        using var handler = new CatalogHandler();
+        using var catalogs = new ReleaseCatalogClient(handler);
+        var window = new MainWindow(new(config), catalogs, store, sdkDiscovery: new FakeSdkDiscovery(), confirmAction: (_, _) => true);
+        Load(window);
+        var rows = Find<ListBox>(window, "CatalogPackages");
+        foreach (var expected in new[] { ManagementError.Cancelled, ManagementError.AccessDenied, ManagementError.UnsupportedEncoding })
+        {
+            rows.SelectedItem = rows.Items.OfType<ServerRow>().Single(p => p.Id == server.Id);
+            handler.HoldNext = true;
+            Click(window, "RepairInstalledButton");
+            PumpUntil(() => handler.Pending is not null);
+            if (expected == ManagementError.Cancelled)
+            {
+                Click(window, "CancelOperationButton");
+                Ready(window);
+                handler.Pending!.SetCanceled();
+            }
+            else
+            {
+                var response = handler.Response();
+                if (expected == ManagementError.AccessDenied) response.StatusCode = HttpStatusCode.Forbidden;
+                else response.Content.Headers.ContentEncoding.Add("gzip");
+                handler.Pending!.SetResult(response);
+                Ready(window);
+            }
+            Require(Find<ListBox>(window, "ActivityList").Items.OfType<ActivityView>().Any(
+                row => row.Entry.Operation == "Package.Repair" && row.Entry.Outcome == expected.ToString()),
+                "Repair did not preserve " + expected + " in Activity.");
+            Require(Find<TextBlock>(window, "OperationStatusText").Text == ManagementException.MessageFor(expected),
+                "Repair lost the guidance for " + expected + ".");
+            store.VerifyAsync(server.Id).GetAwaiter().GetResult();
+        }
+        window.Close();
+    }
+
     private static void ExerciseAutomaticCatalogLoading()
     {
         using var feed = new SignedFeed();
