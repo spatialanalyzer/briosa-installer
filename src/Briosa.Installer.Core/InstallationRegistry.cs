@@ -21,6 +21,9 @@ public sealed record InstallationRegistration(int SchemaVersion, string Installa
     {
         if (package.Receipt.Package.Component != CatalogComponent.Server)
             throw new ManagementException(ManagementError.InvalidInput);
+        var expectedRoot = ReleaseCatalogCodec.ManagedArtifactName(package.Receipt.Package);
+        if (Path.GetFileName(package.Directory) != expectedRoot)
+            throw new ManagementException(ManagementError.InvalidManifest);
         var payload = Path.Combine(package.Directory, "payload");
         SafeFiles.NoLinks(payload);
         var manifest = InstallerJson.Read<JsonElement>(Path.Combine(payload, "manifest.json"));
@@ -28,7 +31,7 @@ public sealed record InstallationRegistration(int SchemaVersion, string Installa
             value.ValueKind == JsonValueKind.String ? value.GetString() : null;
         if (!manifest.TryGetProperty("schemaVersion", out var schema) || schema.ValueKind != JsonValueKind.Number ||
             !schema.TryGetInt32(out var version) || version is not (2 or 3) ||
-            Text("artifactName") != package.Id || Text("briosaVersion") != package.Version ||
+            Text("artifactName") != expectedRoot || Text("briosaVersion") != package.Version ||
             Text("spatialAnalyzerTarget") != package.Receipt.Package.SpatialAnalyzerTarget ||
             Text("runtimeIdentifier") != package.Receipt.Package.RuntimeIdentifier ||
             Text("protocolPackage") != "briosa" ||

@@ -326,6 +326,33 @@ internal static partial class Program
         releases.SelectedItem = releases.Items.OfType<InstallerRelease>().Single(p => p.Package.Id == older.Id);
         Click(window, "UseReleaseButton"); Ready(window);
         Require(store.ResolveActiveInstallerAsync().GetAwaiter().GetResult()!.Contains(older.Id, StringComparison.Ordinal), "Explicit rollback was not selected.");
+        // The publisher moved the same files. Reuse must select the verified
+        // installed version, even though its receipt has the previous paths.
+        feed.Relocate(installer);
+        feed.Publish();
+        Click(window, "CheckUpdatesButton"); PumpUntil(() => Find<Button>(window, "CheckUpdatesButton").IsEnabled);
+        releases.SelectedItem = releases.Items.OfType<InstallerRelease>().Single(p => p.Package.Id == installer.Id);
+        Click(window, "UseReleaseButton"); Ready(window);
+        Require(store.ReadInstallerSelection()?.Id == installer.Id, "A catalog path change prevented reuse of the verified installer.");
+        releases.SelectedItem = releases.Items.OfType<InstallerRelease>().Single(p => p.Package.Id == older.Id);
+        Click(window, "UseReleaseButton"); Ready(window);
+        Require(store.ReadInstallerSelection()?.Id == older.Id, "Rollback after installer reuse failed.");
+        // The same bytes now belong to another approved publisher. The loaded
+        // catalog still represents the original publisher's reviewed release.
+        using var otherPublisher = new SignedFeed();
+        store.Remove(installer.Id);
+        feed.Publish(publisher: otherPublisher);
+        var replaced = store.InstallAsync(feed.Settings with { ServerPublisherKey = otherPublisher.PublicKey },
+            CatalogComponent.Installer, installer.Id, feed.Hash).GetAwaiter().GetResult();
+        var receipt = Path.Combine(replaced.Directory, "receipt.json");
+        var before = File.ReadAllBytes(receipt);
+        feed.Publish();
+        releases.SelectedItem = releases.Items.OfType<InstallerRelease>().Single(p => p.Package.Id == installer.Id);
+        Click(window, "UseReleaseButton"); Ready(window);
+        Require(Find<TextBlock>(window, "UpdateOperationStatusText").Text.Contains("do not match", StringComparison.Ordinal),
+            "Reusing an installer from a different publisher did not report a mismatch.");
+        Require(store.ReadInstallerSelection()?.Id == older.Id && before.SequenceEqual(File.ReadAllBytes(receipt)),
+            "Refused installer reuse changed the selection or receipt.");
         downloaded.SelectedItem = downloaded.Items.OfType<DownloadedInstaller>().Single(p => p.Package.Id == installer.Id);
         Click(window, "RemoveInstallerButton"); Ready(window);
         Require(store.List().Count == 2, "Removing an inactive installer affected server inventory.");
