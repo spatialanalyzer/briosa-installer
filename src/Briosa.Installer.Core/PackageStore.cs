@@ -233,8 +233,7 @@ public sealed class PackageStore
             ?? throw new ManagementException(ManagementError.PackageNotFound);
         existing?.Receipt.RequireSameArtifact(package, catalog.Publisher);
         _ = ReleaseCatalogCodec.ManagedArtifactName(package);
-        // Repair the original directory even if a catalog changed the spelling
-        // of an opaque installer ID. Keep the signed package in its receipt.
+        // A repair keeps the original directory spelling.
         id = existing is null ? package.Id : Path.GetFileName(existing.Directory);
         var destination = Product(id);
         var historyPath = Path.Combine(Root, "catalog-history.json");
@@ -275,7 +274,13 @@ public sealed class PackageStore
             }
             progress?.Report(new("Validating package contents"));
             var files = await PackageArchive.ExtractAsync(archive, Path.Combine(staged, "payload"), package, provenance, deadline.Token).ConfigureAwait(false);
-            var receipt = new PackageReceipt(1, package, catalog.ContentSha256, catalog.Publisher, DateTimeOffset.UtcNow, files);
+            // Released launchers compare the signed ID and directory case-sensitively.
+            // For a case-only rename of the same installer, keep the original package
+            // and its matching catalog proof together. The new download was verified above.
+            var receipt = existing is not null && package.Component == CatalogComponent.Installer &&
+                existing.Id != package.Id
+                ? existing.Receipt with { InstalledAt = DateTimeOffset.UtcNow, Files = files }
+                : new PackageReceipt(1, package, catalog.ContentSha256, catalog.Publisher, DateTimeOffset.UtcNow, files);
             InstallerJson.Write(Path.Combine(staged, "receipt.json"), receipt);
             if (IsMachineStore && OperatingSystem.IsWindows()) WindowsStoreProtection.SealTree(staged);
             deadline.Token.ThrowIfCancellationRequested();
@@ -405,8 +410,8 @@ public sealed class PackageStore
         using var held = Lock();
         RequireRecovered();
         var package = GetPackage(id);
-        if (package.Receipt.Package.Component != CatalogComponent.Installer) throw new ManagementException(ManagementError.InvalidInput);
         if (reviewed is { } expected) package.Receipt.RequireSameArtifact(expected.Package, expected.Publisher);
+        if (package.Receipt.Package.Component != CatalogComponent.Installer) throw new ManagementException(ManagementError.InvalidInput);
         EnterprisePolicy.Load()?.ValidateInstalled(package.Receipt.Publisher.Fingerprint, Root);
         await VerifyUnlockedAsync(package, token).ConfigureAwait(false);
         InstallerJson.Write(Path.Combine(Root, "active-installer.json"), new ActiveInstaller(1, package.Id));

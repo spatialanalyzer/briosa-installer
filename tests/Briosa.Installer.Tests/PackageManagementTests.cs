@@ -107,7 +107,13 @@ public sealed class PackageManagementTests
         installed.Receipt.RequireSameArtifact(renamed, installed.Receipt.Publisher);
         var repaired = await store.InstallAsync(feed.Settings, renamed.Component, renamed.Id, feed.Hash, repair: true);
         Assert.Equal(installed.Directory, repaired.Directory);
-        Assert.Single(store.List());
+        var receipt = Assert.Single(store.List()).Receipt;
+        // Installer 0.4.1 compares the directory and signed ID exactly, including case.
+        Assert.Equal(Path.GetFileName(repaired.Directory), receipt.Package.Id);
+        Assert.Equal(installed.Receipt.Package, receipt.Package);
+        Assert.NotEqual(feed.Hash, receipt.CatalogSha256);
+        Assert.Equal(installed.Receipt.CatalogSha256, receipt.CatalogSha256);
+        Assert.Equal(installed.Receipt.Publisher, receipt.Publisher);
         Assert.True(File.Exists(await store.ResolveActiveInstallerAsync()));
         Assert.Equal(ManagementError.InUse, Assert.Throws<ManagementException>(() => store.Remove(renamed.Id)).Code);
     }
@@ -164,6 +170,31 @@ public sealed class PackageManagementTests
         Assert.Equal(saved, File.ReadAllBytes(receipt));
         await store.ActivateInstallerAsync(relocated, installed.Receipt.Publisher);
         Assert.Equal(next.Id, store.ReadInstallerSelection()?.Id);
+    }
+
+    [Fact]
+    public async Task ReviewedInstallerCannotReuseAnIdOccupiedByAServer()
+    {
+        using var feed = new SignedFeed();
+        var server = feed.AddServer("0.13.0");
+        feed.Publish();
+        var store = new PackageStore(feed.StorePath);
+        await store.InstallAsync(feed.Settings, server.Component, server.Id, feed.Hash);
+        using var update = new SignedFeed();
+        var installer = update.AddInstaller("0.4.1");
+        update.Replace(installer, installer with { Id = server.Id });
+        update.Publish();
+        using var reader = new ReleaseCatalogClient();
+        var catalog = Assert.IsType<CatalogResult<CatalogSnapshot>.Success>(
+            await reader.ReadAsync(update.Settings, CatalogComponent.Installer)).Value;
+        var reviewed = Assert.Single(catalog.Packages);
+        var mismatch = await Assert.ThrowsAsync<ManagementException>(() =>
+            store.ActivateInstallerAsync(reviewed, catalog.Publisher!));
+        Assert.Equal(ManagementError.IntegrityFailure, mismatch.Code);
+        var ordinary = await Assert.ThrowsAsync<ManagementException>(() => store.ActivateInstallerAsync(server.Id));
+        Assert.Equal(ManagementError.InvalidInput, ordinary.Code);
+        Assert.Null(store.ReadInstallerSelection());
+        await store.VerifyAsync(server.Id);
     }
 
     [Fact]
