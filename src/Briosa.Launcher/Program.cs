@@ -27,7 +27,7 @@ internal static class Program
             var process = new ProcessStartInfo(target) { UseShellExecute = false, WorkingDirectory = Path.GetDirectoryName(target)! };
             if (config is not null) { process.ArgumentList.Add("--config"); process.ArgumentList.Add(config); }
             process.ArgumentList.Add("--store"); process.ArgumentList.Add(store.Root);
-            if (!File.Exists(Path.Combine(Path.GetDirectoryName(AppContext.BaseDirectory.TrimEnd(Path.DirectorySeparatorChar))!, "receipt.json")))
+            if (!BootstrapUpdater.HasParentReceipt(AppContext.BaseDirectory))
             {
                 process.ArgumentList.Add("--bootstrap"); process.ArgumentList.Add(Environment.ProcessPath!);
             }

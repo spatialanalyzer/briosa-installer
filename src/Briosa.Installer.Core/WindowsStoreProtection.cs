@@ -21,15 +21,19 @@ public static class WindowsStoreProtection
                 !Administrators.Equals(rule.IdentityReference) && !SystemAccount.Equals(rule.IdentityReference))
                 throw new ManagementException(ManagementError.AccessDenied);
     }
+    private const int InvalidOwner = unchecked((int)0x8007051B); // HRESULT_FROM_WIN32(ERROR_INVALID_OWNER)
     public static void EnsureDirectory(string directory)
     {
-        SafeFiles.NoLinks(directory);
-        if (!Directory.Exists(directory))
+        try
         {
-            var acl = DirectoryAcl();
-            acl.CreateDirectory(directory);
+            SafeFiles.NoLinks(directory);
+            if (!Directory.Exists(directory)) DirectoryAcl().CreateDirectory(directory);
+            Validate(new DirectoryInfo(directory).GetAccessControl());
         }
-        Validate(new DirectoryInfo(directory).GetAccessControl());
+        catch (Exception ex) when (ex is UnauthorizedAccessException or IOException { HResult: InvalidOwner })
+        {
+            throw new ManagementException(ManagementError.AccessDenied);
+        }
     }
     private static DirectorySecurity DirectoryAcl()
     {
@@ -45,7 +49,12 @@ public static class WindowsStoreProtection
         var acl = new FileSecurity(); acl.SetOwner(Administrators); acl.SetAccessRuleProtection(true, false);
         foreach (var sid in new[] { Administrators, SystemAccount }) acl.AddAccessRule(new(sid, FileSystemRights.FullControl, AccessControlType.Allow));
         acl.AddAccessRule(new(Readers, FileSystemRights.ReadAndExecute, AccessControlType.Allow));
-        new FileInfo(file).SetAccessControl(acl);
+        // Persisting this fixed owner can also report an invalid owner as InvalidOperationException.
+        try { new FileInfo(file).SetAccessControl(acl); }
+        catch (Exception ex) when (ex is UnauthorizedAccessException or InvalidOperationException or IOException { HResult: InvalidOwner })
+        {
+            throw new ManagementException(ManagementError.AccessDenied);
+        }
     }
     public static void SealTree(string root)
     {
