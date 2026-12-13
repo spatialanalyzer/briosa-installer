@@ -7,6 +7,7 @@
     <ApplicationIcon>Assets/AppIcon/briosa.ico</ApplicationIcon>
   </PropertyGroup>
   <ItemGroup>
+    <InternalsVisibleTo Include="Briosa.Installer.App.Smoke" />
     <ProjectReference Include="../Briosa.Installer.Core/Briosa.Installer.Core.csproj" />
   </ItemGroup>
   <ItemGroup>

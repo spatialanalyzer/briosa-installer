@@ -268,6 +268,8 @@ public partial class MainWindow
         RestartInstallerButton.Content = CompareVersions(version, currentInstallerVersion) < 0 ? "Restart in selected version…" : "Restart to update…";
         UpdateInterface();
     }
+    internal Func<ProcessStartInfo, Process?> StartInstaller { get; init; } = Process.Start;
+
     private async void RestartInstallerClicked(object sender, RoutedEventArgs e)
     {
         if (busy || dirty || pendingInstallerVersion is null ||
@@ -277,11 +279,11 @@ public partial class MainWindow
         {
             var target = await packageStore.ResolveActiveInstallerAsync();
             if (target is null) throw new ManagementException(ManagementError.PackageNotFound);
-            var start = new ProcessStartInfo(target) { UseShellExecute = false };
+            var start = new ProcessStartInfo(target) { UseShellExecute = false, WorkingDirectory = Path.GetDirectoryName(target)! };
             start.ArgumentList.Add("--store"); start.ArgumentList.Add(packageStore.Root);
             if (bootstrapPath is not null) { start.ArgumentList.Add("--bootstrap"); start.ArgumentList.Add(bootstrapPath); }
             if (paths.ExplicitFile is not null) { start.ArgumentList.Add("--config"); start.ArgumentList.Add(paths.ExplicitFile); }
-            using var process = Process.Start(start); started = process is not null;
+            using var process = StartInstaller(start); started = process is not null;
         }
         catch (Exception ex) when (ex is ManagementException or IOException or System.ComponentModel.Win32Exception or UnauthorizedAccessException)
         { UpdateOperationStatusText.Text = "The selected installer could not start. This window remains available; verify the downloaded version or select another."; }

@@ -5,6 +5,10 @@ namespace Briosa.Installer.Core;
 
 public static class BootstrapUpdater
 {
+    internal static bool HasParentReceipt(string folder) =>
+        Path.GetDirectoryName(Path.TrimEndingDirectorySeparator(folder)) is { } parent &&
+        File.Exists(Path.Combine(parent, "receipt.json"));
+
     public static async Task RefreshAsync(PackageStore store, string id, string launcherPath, CancellationToken token = default)
     {
         var destination = Path.GetFullPath(launcherPath);
@@ -12,7 +16,7 @@ public static class BootstrapUpdater
         SafeFiles.NoLinks(destination);
         var folder = Path.GetDirectoryName(destination)!;
         // Managed payloads stay immutable. Only an existing standalone distribution is refreshed.
-        if (File.Exists(Path.Combine(Path.GetDirectoryName(folder)!, "receipt.json"))) throw new ManagementException(ManagementError.InvalidInput);
+        if (HasParentReceipt(folder)) throw new ManagementException(ManagementError.InvalidInput);
         var manifestPath = Path.Combine(folder, "manifest.json");
         SafeFiles.NoLinks(manifestPath);
         var manifest = InstallerJson.Read<JsonElement>(manifestPath);

@@ -10,6 +10,12 @@
       },
       "briosa.installer.core": {
         "type": "Project"
+      },
+      "briosa.launcher": {
+        "type": "Project",
+        "dependencies": {
+          "Briosa.Installer.Core": "[0.1.0-dev, )"
+        }
       }
     },
     "net10.0-windows7.0/win-x64": {}

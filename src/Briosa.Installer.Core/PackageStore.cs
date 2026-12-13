@@ -52,7 +52,7 @@ public sealed class PackageStore
         if (!ReleaseCatalogCodec.IsSafeReference(id) || id.Contains('/') || id.Length > 200) throw new ManagementException(ManagementError.InvalidInput);
         return SafeFiles.Child(Products, id);
     }
-    private IDisposable Lock()
+    private void EnsureStoreDirectories()
     {
         SafeFiles.NoLinks(Root);
         if (IsMachineStore && OperatingSystem.IsWindows())
@@ -66,8 +66,16 @@ public sealed class PackageStore
         Directory.CreateDirectory(Products);
         Directory.CreateDirectory(Transactions);
         SafeFiles.NoLinks(Products); SafeFiles.NoLinks(Transactions);
-        try { return new FileStream(Path.Combine(Root, "store.lock"), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None); }
-        catch (IOException) { throw new ManagementException(ManagementError.StoreBusy); }
+    }
+    private IDisposable Lock()
+    {
+        try
+        {
+            EnsureStoreDirectories();
+            try { return new FileStream(Path.Combine(Root, "store.lock"), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None); }
+            catch (IOException) { throw new ManagementException(ManagementError.StoreBusy); }
+        }
+        catch (UnauthorizedAccessException) { throw new ManagementException(ManagementError.AccessDenied); }
     }
     private bool HasProducts()
     {

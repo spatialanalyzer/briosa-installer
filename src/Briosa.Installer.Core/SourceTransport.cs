@@ -49,7 +49,15 @@ public sealed class SourceTransport : IDisposable
         if (!ReleaseCatalogCodec.IsSafeReference(artifact.Path) || artifact.Size is < 1 or > 2L * 1024 * 1024 * 1024)
             throw new ManagementException(ManagementError.LimitExceeded);
         await using var output = new FileStream(destination, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None, 81920, true);
-        await CopyAsync(Location(artifact.Path), output, artifact.Size, artifact.Size, progress, token).ConfigureAwait(false);
+        try
+        {
+            await CopyAsync(Location(artifact.Path), output, artifact.Size, artifact.Size, progress, token).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is HttpRequestException or HttpIOException)
+        {
+            token.ThrowIfCancellationRequested();
+            throw new ManagementException(ManagementError.SourceUnavailable);
+        }
         output.Position = 0;
         var digest = Convert.ToHexString(await SHA256.HashDataAsync(output, token).ConfigureAwait(false)).ToLowerInvariant();
         if (digest != artifact.Sha256) throw new ManagementException(ManagementError.IntegrityFailure);
@@ -93,9 +101,18 @@ public sealed class SourceTransport : IDisposable
             {
                 var buffer = new byte[81920];
                 long total = 0;
-                int count;
-                while ((count = await input.ReadAsync(buffer, token).ConfigureAwait(false)) > 0)
+                while (true)
                 {
+                    int count;
+                    try { count = await input.ReadAsync(buffer, token).ConfigureAwait(false); }
+                    catch (IOException) when (response is not null)
+                    {
+                        // A reset after headers can surface as a plain IOException.
+                        // Only reads from the HTTP response identify a lost connection.
+                        token.ThrowIfCancellationRequested();
+                        throw new ManagementException(ManagementError.SourceUnavailable);
+                    }
+                    if (count == 0) break;
                     total += count;
                     if (total > maximum) throw new ManagementException(ManagementError.LimitExceeded);
                     await output.WriteAsync(buffer.AsMemory(0, count), token).ConfigureAwait(false);

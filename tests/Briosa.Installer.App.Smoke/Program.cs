@@ -36,6 +36,7 @@ internal static partial class Program
             ExerciseSdkInstallationOverview();
             ExerciseSdkRegistrationChoices();
             ExerciseAutomaticSdkLoading();
+            ExerciseInterruptedDownload();
             ExercisePackageWorkflow(args);
             ExerciseCredentialBoundary();
             app.Shutdown();
@@ -360,13 +361,49 @@ internal static partial class Program
         Require(new[] { 16, 20, 24, 32, 40, 48, 64, 96, 128, 256 }.All(size => icon.Frames.Any(f => f.PixelWidth == size && f.PixelHeight == size)), "Missing native icon size.");
     }
 
+    private static void ExerciseInterruptedDownload()
+    {
+        foreach (var repair in new[] { false, true })
+        {
+            using var feed = new SignedFeed();
+            var server = feed.AddServer("1.0.0");
+            feed.Publish();
+            var config = Path.Combine(feed.Root, "settings.json");
+            File.WriteAllText(config, SettingsCodec.Serialize(feed.Settings with
+            {
+                ServerCatalog = "https://packages.example.test/catalog.json"
+            }));
+            if (repair)
+                new PackageStore(feed.StorePath).InstallAsync(feed.Settings, CatalogComponent.Server, server.Id, feed.Hash)
+                    .GetAwaiter().GetResult();
+            using var handler = new InterruptedDownload(feed);
+            using var client = new ReleaseCatalogClient(handler);
+            var store = new PackageStore(feed.StorePath, handler: handler);
+            var window = new MainWindow(new(config), client, store, sdkDiscovery: new FakeSdkDiscovery(), confirmAction: (_, _) => true);
+            Load(window);
+            Find<ListBox>(window, "CatalogPackages").SelectedIndex = 0;
+            Click(window, repair ? "RepairInstalledButton" : "InstallPackageButton"); Ready(window);
+            var operation = repair ? "Package.Repair" : "Package.Install";
+            Require(handler.Downloads == 1 && Find<TextBlock>(window, "OperationStatusText").Text ==
+                ManagementException.MessageFor(ManagementError.SourceUnavailable), "A lost connection hid the source failure.");
+            Require(Find<ListBox>(window, "ActivityList").Items.OfType<ActivityView>().Any(a =>
+                a.Entry.Operation == operation && a.Entry.Outcome == "SourceUnavailable"), "Activity lost the download error.");
+            Require(store.List().Count == (repair ? 1 : 0), "A lost connection changed installed packages.");
+            window.Close();
+        }
+    }
+
     private static void ExercisePackageWorkflow(string[] args)
     {
         using var feed = new SignedFeed();
         var first = feed.AddServer("0.1.0"); var second = feed.AddServer("0.2.0"); var installer = feed.AddInstaller("0.3.0"); var older = feed.AddInstaller("0.0.1"); feed.Publish();
         var config = Path.Combine(feed.Root, "settings.json"); File.WriteAllText(config, SettingsCodec.Serialize(feed.Settings));
         var store = new PackageStore(feed.StorePath);
-        var window = new MainWindow(new(config), packageStore: store, sdkDiscovery: new FakeSdkDiscovery(), confirmAction: (title, _) => title != "Restart installer");
+        System.Diagnostics.ProcessStartInfo? replacement = null;
+        var window = new MainWindow(new(config), packageStore: store, sdkDiscovery: new FakeSdkDiscovery(), confirmAction: (_, _) => true)
+        {
+            StartInstaller = start => { replacement = start; return null; }
+        };
         Load(window);
         var rows = Find<ListBox>(window, "CatalogPackages");
         Require(rows.Items.Count == 2, "Configured startup did not populate available servers automatically.");
@@ -418,6 +455,18 @@ internal static partial class Program
         Require(rows.Items.Count == 2 && rows.Items.OfType<ServerRow>().Count(r => r.Installed is not null) == 1, "Installer update leaked into server inventory.");
         downloaded.SelectedItem = downloaded.Items.OfType<DownloadedInstaller>().Single();
         var installerPayload = Path.Combine(store.List().Single(p => p.Id == installer.Id).Directory, "payload", "Briosa.Installer.exe");
+        var managedFolder = Path.GetDirectoryName(installerPayload)!;
+        var managed = Briosa.Launcher.Program.CreateStartInfo(
+            installerPayload, null, store.Root, managedFolder, Path.Combine(managedFolder, "Briosa.Launcher.exe"));
+        Require(!managed.ArgumentList.Contains("--bootstrap"), "Managed launchers must not offer a bootstrap update.");
+        var portable = Briosa.Launcher.Program.CreateStartInfo(
+            installerPayload, null, store.Root, @"Z:\", @"Z:\Briosa.Launcher.exe");
+        Require(portable.ArgumentList.SequenceEqual(["--store", store.Root, "--bootstrap", @"Z:\Briosa.Launcher.exe"]),
+            "A portable launcher at a drive root must offer its own bootstrap path.");
+        Click(window, "RestartInstallerButton"); Ready(window);
+        Require(replacement is { UseShellExecute: false } && replacement.FileName == installerPayload &&
+            replacement.WorkingDirectory == Path.GetDirectoryName(installerPayload),
+            "A replacement installer must start in its own package directory.");
         File.WriteAllText(installerPayload, "deliberately damaged inert installer");
         Click(window, "VerifyInstallerButton"); Ready(window);
         Require(Find<TextBlock>(window, "UpdateOperationStatusText").Text.Contains("do not match", StringComparison.Ordinal), "Installer verification hid damage.");

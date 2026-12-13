@@ -5,8 +5,12 @@ namespace Briosa.Installer.Cli;
 
 public static class ManagementCommands
 {
-    public static async Task<int> RunAsync(string[] args, TextWriter output, TextWriter error, CancellationToken token = default,
-        IInstallationRegistry? installationRegistry = null)
+    public static Task<int> RunAsync(string[] args, TextWriter output, TextWriter error, CancellationToken token = default,
+        IInstallationRegistry? installationRegistry = null) =>
+        RunAsync(args, output, error, token, installationRegistry, null);
+
+    internal static async Task<int> RunAsync(string[] args, TextWriter output, TextWriter error, CancellationToken token,
+        IInstallationRegistry? installationRegistry, HttpMessageHandler? handler)
     {
         try
         {
@@ -50,7 +54,7 @@ public static class ManagementCommands
             InstallerSettings Settings() => Load().Settings ?? throw new ManagementException(ManagementError.InvalidInput);
             void Save(SettingsSnapshot snapshot, InstallerSettings value)
             { if (new SettingsStore().Save(snapshot, value) is Outcome<SettingsSnapshot>.Failure) throw new ManagementException(ManagementError.InvalidInput); }
-            var packages = new PackageStore(options.GetValueOrDefault("--store"), installationRegistry: installationRegistry);
+            var packages = new PackageStore(options.GetValueOrDefault("--store"), handler: handler, installationRegistry: installationRegistry);
             var activity = new ActivityStore(Path.GetDirectoryName(paths.ExplicitFile ?? paths.UserFile)!);
             if (group == "packages")
             {

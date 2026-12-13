@@ -1,9 +1,38 @@
 using System.IO;
 using System.IO.Compression;
+using System.Net;
+using System.Net.Http;
 using System.Security.Cryptography;
 using System.Text.Json;
 using Briosa.Installer.Core;
 namespace Briosa.Installer.Tests;
+
+// Serve signed metadata locally and interrupt only the reviewed payload request.
+internal sealed class InterruptedDownload(SignedFeed feed) : HttpMessageHandler
+{
+    public int Downloads { get; private set; }
+    public Func<HttpResponseMessage> Download { get; init; } = () => throw new HttpRequestException("Connection refused.");
+
+    protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
+    {
+        var path = request.RequestUri!.AbsolutePath;
+        if (path.EndsWith(".zip", StringComparison.Ordinal))
+        {
+            Downloads++;
+            return Task.FromResult(Download());
+        }
+        var metadata = path switch
+        {
+            "/catalog.json" => feed.CatalogPath,
+            "/catalog.json.signature.json" => feed.CatalogPath + ".signature.json",
+            _ => throw new InvalidOperationException("Unexpected request before download.")
+        };
+        return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new ByteArrayContent(File.ReadAllBytes(metadata))
+        });
+    }
+}
 
 internal sealed class SignedFeed : IDisposable
 {
