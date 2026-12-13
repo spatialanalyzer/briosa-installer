@@ -15,6 +15,13 @@ Keep caches fresh so catalog/signature come from the same publication and are
 served before signature expiry. Publish payloads before metadata/signature; an
 inconsistent pair fails closed and can be retried after the mirror finishes updating.
 
+The installer appends `.signature.json` to the configured catalog location.
+The signature file may begin with one UTF-8 byte-order mark. The signed digest
+still covers the exact catalog bytes. Serve the catalog, signature and
+referenced files without a `Content-Encoding` header. Even an explicit
+`identity` header returns `UnsupportedEncoding`. Check the mirror and proxy
+settings if you see this message.
+
 Servers and installer releases can share a catalog or use independent repositories.
 A separate updater source controls **all** updater metadata, signature, ZIP, and
 provenance requests. No failure falls back to public hosting or the server source.

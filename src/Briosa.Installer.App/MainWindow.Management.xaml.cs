@@ -216,8 +216,8 @@ public partial class MainWindow
             await RunOperationAsync("Package.Repair", async token =>
             {
                 var loaded = await catalogClient.ReadAsync(captured.Settings!, package.Receipt.Package.Component, token);
-                if (loaded is not CatalogResult<CatalogSnapshot>.Success success) throw new ManagementException(ManagementError.SourceUnavailable);
-                await packageStore.InstallAsync(captured.Settings!, package.Receipt.Package.Component, package.Id, success.Value.ContentSha256, repair: true, progress: progress, token: token,
+                var catalog = loaded.RequireForManagement();
+                await packageStore.InstallAsync(captured.Settings!, package.Receipt.Package.Component, package.Id, catalog.ContentSha256, repair: true, progress: progress, token: token,
                     configurationStillMatches: () => store.Load(paths) is Outcome<SettingsSnapshot>.Success saved && saved.Value == captured);
             }, installer, package.Receipt.Package);
         }

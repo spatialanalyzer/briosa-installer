@@ -216,17 +216,7 @@ public sealed class PackageStore
         // The injectable handler is shared by the source transport for deterministic tests.
         using var testReader = handler is null ? null : new ReleaseCatalogClient(new BorrowedHandler(handler), credentials: credentials);
         var read = await (testReader ?? reader).ReadAsync(settings, component, token).ConfigureAwait(false);
-        if (read is CatalogResult<CatalogSnapshot>.Failure failure) throw new ManagementException(failure.Error.Code switch
-        {
-            CatalogError.Expired => ManagementError.ExpiredCatalog,
-            CatalogError.VerificationFailed => ManagementError.InvalidSignature,
-            CatalogError.AuthenticationRequired => ManagementError.AuthenticationRequired,
-            CatalogError.PolicyDenied => ManagementError.PolicyDenied,
-            CatalogError.Cancelled => ManagementError.Cancelled,
-            CatalogError.TimedOut => ManagementError.TimedOut,
-            _ => ManagementError.SourceUnavailable,
-        });
-        var catalog = ((CatalogResult<CatalogSnapshot>.Success)read).Value;
+        var catalog = read.RequireForManagement();
         if (catalog.Publisher is null) throw new ManagementException(ManagementError.UntrustedPublisher);
         if (catalog.ContentSha256 != expectedCatalogHash) throw new ManagementException(ManagementError.InvalidInput);
         var package = catalog.Packages.SingleOrDefault(p => string.Equals(p.Id, id, StringComparison.OrdinalIgnoreCase))
