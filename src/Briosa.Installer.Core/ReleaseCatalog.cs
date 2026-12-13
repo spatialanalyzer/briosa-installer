@@ -106,6 +106,18 @@ public static class ReleaseCatalogCodec
 
     internal static bool IsValidVersion(string? version) => Matches(version, VersionPattern, 128);
 
+    // Browsing accepts opaque IDs. Managed servers must also be discoverable
+    // by clients that match the installed directory to the manifest.
+    internal static string ManagedArtifactName(CatalogPackage package)
+    {
+        if (package.Component == CatalogComponent.Installer)
+            return $"briosa-installer-{package.Version}-{package.RuntimeIdentifier}";
+        var name = $"briosa-{package.Version}-sa-{package.SpatialAnalyzerTarget}-{package.RuntimeIdentifier}";
+        if (package.Component != CatalogComponent.Server || package.Id != name)
+            throw new ManagementException(ManagementError.InvalidManifest);
+        return name;
+    }
+
     public static CatalogResult<IReadOnlyList<CatalogPackage>> Parse(byte[] bytes)
     {
         if (bytes.Length > MaximumBytes) return CatalogResult<IReadOnlyList<CatalogPackage>>.Fail(CatalogError.TooLarge);
@@ -177,7 +189,7 @@ public static class ReleaseCatalogCodec
 
     public static CatalogResult<PackagePreview> Preview(CatalogSnapshot catalog, string id)
     {
-        var package = catalog.Packages.SingleOrDefault(item => item.Id == id);
+        var package = catalog.Packages.SingleOrDefault(item => string.Equals(item.Id, id, StringComparison.OrdinalIgnoreCase));
         if (package is null) return CatalogResult<PackagePreview>.Fail(CatalogError.PackageNotFound);
         if (!IsSafeReference(package.Artifact.Path) || (package.Provenance is not null && !IsSafeReference(package.Provenance.Path)))
             return CatalogResult<PackagePreview>.Fail(CatalogError.UnsafeReference);

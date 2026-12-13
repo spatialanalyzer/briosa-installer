@@ -12,9 +12,13 @@ public enum ManagementError
     RegistrationIncomplete, UnsupportedEncoding,
 }
 
-public sealed class ManagementException(ManagementError code) : Exception(MessageFor(code))
+public sealed class ManagementException : Exception
 {
-    public ManagementError Code { get; } = code;
+    public ManagementException(ManagementError code) : this(code, MessageFor(code)) { }
+    private ManagementException(ManagementError code, string message) : base(message) => Code = code;
+    public ManagementError Code { get; }
+    internal static ManagementException InvalidReceipt() => new(ManagementError.InvalidManifest,
+        "The package receipt is missing or damaged. Remove the package by its known ID, then perform a fresh reviewed installation.");
     public static string MessageFor(ManagementError code) => code switch
     {
         ManagementError.AuthenticationRequired => "The source requires a valid credential. Update it in Settings and retry.",

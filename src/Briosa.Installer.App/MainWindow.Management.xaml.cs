@@ -257,7 +257,7 @@ public partial class MainWindow
             [new("Running version", currentInstallerVersion), new("Selected version", package.Version)])) return;
         if (await RunOperationAsync("Installer.Activate", async token =>
         {
-            await packageStore.ActivateInstallerAsync(package.Id, token);
+            await packageStore.ActivateInstallerAsync(package.Receipt.Package, package.Receipt.Publisher, token);
             if (bootstrapPath is not null) await BootstrapUpdater.RefreshAsync(packageStore, package.Id, bootstrapPath, token);
         }, true, package.Receipt.Package)) PrepareRestart(package.Version);
     }

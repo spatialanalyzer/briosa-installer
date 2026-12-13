@@ -9,9 +9,7 @@ public static class PackageArchive
     public static async Task<Dictionary<string, string>> ExtractAsync(string archivePath, string destination, CatalogPackage package,
         string? provenancePath, CancellationToken token)
     {
-        var expectedRoot = package.Component == CatalogComponent.Server
-            ? $"briosa-{package.Version}-sa-{package.SpatialAnalyzerTarget}-{package.RuntimeIdentifier}"
-            : $"briosa-installer-{package.Version}-{package.RuntimeIdentifier}";
+        var expectedRoot = ReleaseCatalogCodec.ManagedArtifactName(package);
         if (package.RuntimeIdentifier != "win-x64") throw new ManagementException(ManagementError.UnsupportedPlatform);
         using var zip = ZipFile.OpenRead(archivePath);
         if (zip.Entries.Count > 20000) throw new ManagementException(ManagementError.UnsafeArchive);
@@ -44,7 +42,10 @@ public static class PackageArchive
             }
         }
         Directory.CreateDirectory(destination);
-        var hashes = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        // Server discovery reads canonical receipt keys after JSON deserialization.
+        // Keep the installer archive's existing case-insensitive file matching.
+        var hashes = new Dictionary<string, string>(package.Component == CatalogComponent.Server
+            ? StringComparer.Ordinal : StringComparer.OrdinalIgnoreCase);
         foreach (var entry in zip.Entries)
         {
             token.ThrowIfCancellationRequested();
