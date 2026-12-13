@@ -27,7 +27,7 @@ public static class CatalogCommands
                 return 2;
             }
             var settings = ((Outcome<SettingsSnapshot>.Success)loaded).Value.Settings;
-            if (settings is null) { error.WriteLine("SetupRequired: Configure a catalog before use."); return 3; }
+            if (settings is not { ServerCatalog.Length: > 0 }) { error.WriteLine("SetupRequired: Configure a catalog before use."); return 3; }
             using var ownedClient = client is null ? new ReleaseCatalogClient() : null;
             var result = await (client ?? ownedClient!).ReadAsync(settings,
                 componentName == "server" ? CatalogComponent.Server : CatalogComponent.Installer, cancellationToken).ConfigureAwait(false);

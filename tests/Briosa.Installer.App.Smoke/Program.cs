@@ -27,6 +27,7 @@ internal static partial class Program
             using var brandTheme = new BrandTheme(app);
             SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext(Dispatcher.CurrentDispatcher));
             ExerciseSources(directory);
+            ExerciseSettingsRecovery();
             ExercisePublicSourceChoice(directory);
             ExerciseAutomaticCatalogLoading();
             ExerciseAppearance(directory, args);
@@ -53,6 +54,60 @@ internal static partial class Program
         window.RaiseEvent(new RoutedEventArgs(FrameworkElement.LoadedEvent)); Ready(window);
         PumpUntil(() => Find<Button>(window, "CancelCatalogButton").Visibility != Visibility.Visible);
     }
+    private static void ExerciseSettingsRecovery()
+    {
+        using var feed = new SignedFeed();
+        var path = Path.Combine(feed.Root, "settings.json");
+        File.WriteAllText(path, "{broken");
+        using var handler = new CatalogHandler { FailNext = true };
+        using var catalogs = new ReleaseCatalogClient(handler);
+        var approve = false;
+        var confirmations = 0;
+        var window = new MainWindow(new(path), catalogs, new PackageStore(feed.StorePath), sdkDiscovery: new FakeSdkDiscovery(),
+            confirmAction: (_, text) =>
+            {
+                Require(text.Contains("publisher approvals", StringComparison.Ordinal), "Removal hid the loss of approval.");
+                confirmations++;
+                return approve;
+            });
+        Load(window);
+        Page(window, "SettingsNavigation");
+        var field = Find<TextBox>(window, "ServerCatalog");
+        var import = Find<Button>(window, "ImportSettingsButton");
+        var reload = Find<Button>(window, "ReloadSettingsButton");
+        var status = Find<TextBlock>(window, "StatusText");
+        var blocked = !field.IsEnabled && !import.IsEnabled && !Find<ComboBox>(window, "ThemeSelector").IsEnabled && reload.IsEnabled;
+        field.Text = "https://unapplied.example.test/catalog.json";
+        var untouched = !window.IsSavingSettings && !status.Text.Contains("Saving changes", StringComparison.Ordinal) &&
+            File.ReadAllText(path) == "{broken";
+
+        var saved = new InstallerSettings("https://approved.example.test/catalog.json",
+            ServerAuthentication: "windows", ServerPublisherKey: feed.PublicKey);
+        File.WriteAllText(path, SettingsCodec.Serialize(saved));
+        Click(window, "ReloadSettingsButton"); Ready(window);
+        Require(field.IsEnabled && import.IsEnabled && field.Text == saved.ServerCatalog,
+            "Reloading a corrected settings file did not restore editing and import.");
+        field.Clear();
+        Saved(window);
+        InstallerSettings ReadBack() => ((Outcome<SettingsSnapshot>.Success)new SettingsStore().Load(new(path))).Value.Settings!;
+        Require(ReadBack() == saved && !status.Text.Contains("saved automatically", StringComparison.Ordinal),
+            "An empty server field removed the approved source or falsely reported success.");
+        Require(blocked && untouched, "An unreadable settings file accepted unsavable edits.");
+        Find<ComboBox>(window, "ThemeSelector").SelectedIndex = 2; Saved(window);
+        Require(ReadBack() == (saved with { Theme = "dark" }),
+            "Changing the theme during an incomplete edit lost the saved source or appearance.");
+        Click(window, "ReloadSettingsButton"); Ready(window);
+        Require(field.Text == saved.ServerCatalog, "Reload did not restore the saved source.");
+        Click(window, "RemoveSourcesButton"); Ready(window);
+        Require(confirmations == 1 && ReadBack() == (saved with { Theme = "dark" }),
+            "Declining removal changed saved settings.");
+        approve = true;
+        Click(window, "RemoveSourcesButton"); Ready(window);
+        Require(confirmations == 2 && ReadBack() == new InstallerSettings(Theme: "dark") && field.Text.Length == 0,
+            "Confirmed removal did not retain appearance and remove only the sources and approvals.");
+        window.Close();
+    }
+
     private static void ExerciseAutomaticCatalogLoading()
     {
         using var feed = new SignedFeed();
